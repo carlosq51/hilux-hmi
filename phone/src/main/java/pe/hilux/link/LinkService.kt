@@ -1,0 +1,193 @@
+package pe.hilux.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.OutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/** Estado que la pantalla del celular muestra. */
+data class LinkStatus(
+    val running: Boolean = false,
+    val clients: Int = 0,
+    val pitch: Float = 0f,
+    val roll: Float = 0f,
+    val calibrated: Boolean = false,
+)
+
+/**
+ * Servicio en primer plano: lee la gravedad, calcula la inclinación y la envía a los radios
+ * conectados (TCP, puerto 5005, una línea JSON cada 50 ms). El celular es el hotspot, así que
+ * el radio lo encuentra como su puerta de enlace.
+ */
+class LinkService : Service(), SensorEventListener {
+
+    private lateinit var sensors: SensorManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var server: ServerSocket? = null
+    private val clients = CopyOnWriteArrayList<Pair<Socket, OutputStream>>()
+    @Volatile private var running = false
+
+    private var gravity = V3(0f, 0f, 9.81f)
+    private var haveGravity = false
+    private var tilt: TiltCalculator? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        sensors = getSystemService(SENSOR_SERVICE) as SensorManager
+        tilt = loadCalibration(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CALIBRATE -> { calibrate(); return START_STICKY }
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+        }
+        if (running) return START_STICKY
+        running = true
+
+        ServiceCompat.startForeground(
+            this, 1, notification(),
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+        )
+        wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HiluxLink:sensors").apply { acquire() }
+
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+
+        thread(name = "link-accept") { acceptLoop() }
+        thread(name = "link-send") { sendLoop() }
+        publish()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        sensors.unregisterListener(this)
+        runCatching { server?.close() }
+        clients.forEach { runCatching { it.first.close() } }
+        clients.clear()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        _status.value = LinkStatus(calibrated = tilt != null)
+        super.onDestroy()
+    }
+
+    // ---------------- Sensores ----------------
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val g = V3(event.values[0], event.values[1], event.values[2])
+        // filtro pasa bajos: quita vibración del camino
+        gravity = if (!haveGravity) g else gravity + (g - gravity) * 0.12f
+        haveGravity = true
+        if (tilt == null) calibrate() // primera vez: se calibra con la posición actual
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun calibrate() {
+        if (!haveGravity) return
+        tilt = TiltCalculator.calibrate(gravity).also { saveCalibration(this, it) }
+        publish()
+    }
+
+    private fun currentAngles(): Pair<Float, Float> = tilt?.angles(gravity) ?: (0f to 0f)
+
+    // ---------------- Red ----------------
+
+    private fun acceptLoop() {
+        try {
+            ServerSocket(PORT).use { ss ->
+                ss.reuseAddress = true
+                server = ss
+                while (running) {
+                    val socket = ss.accept()
+                    socket.tcpNoDelay = true
+                    clients += socket to socket.getOutputStream()
+                    publish()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun sendLoop() {
+        var tick = 0
+        while (running) {
+            val (pitch, roll) = currentAngles()
+            val line = String.format(Locale.US, "{\"v\":1,\"pitch\":%.2f,\"roll\":%.2f}\n", pitch, roll).toByteArray()
+            for (client in clients) {
+                try {
+                    client.second.write(line)
+                    client.second.flush()
+                } catch (_: Exception) {
+                    runCatching { client.first.close() }
+                    clients.remove(client)
+                }
+            }
+            if (tick++ % 4 == 0) publish()  // la pantalla del celular se actualiza a 5 Hz
+            Thread.sleep(50)
+        }
+    }
+
+    private fun publish() {
+        val (pitch, roll) = currentAngles()
+        _status.value = LinkStatus(running, clients.size, pitch, roll, tilt != null)
+    }
+
+    private fun notification(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Enlace con el radio", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("Hilux Link activo")
+            .setContentText("Enviando inclinación al radio")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        const val PORT = 5005
+        const val ACTION_CALIBRATE = "pe.hilux.link.CALIBRATE"
+        const val ACTION_STOP = "pe.hilux.link.STOP"
+        private const val CHANNEL = "link"
+        private const val PREFS = "link"
+
+        private val _status = MutableStateFlow(LinkStatus())
+        val status: StateFlow<LinkStatus> = _status
+
+        private fun saveCalibration(ctx: Context, t: TiltCalculator) {
+            ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("cal", t.toArray().joinToString(",")).apply()
+        }
+
+        private fun loadCalibration(ctx: Context): TiltCalculator? =
+            ctx.getSharedPreferences(PREFS, MODE_PRIVATE).getString("cal", null)
+                ?.split(",")?.mapNotNull { it.toFloatOrNull() }
+                ?.takeIf { it.size == 6 }
+                ?.let { TiltCalculator.fromArray(it.toFloatArray()) }
+    }
+}

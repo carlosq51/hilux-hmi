@@ -1,0 +1,267 @@
+package pe.hilux.hmi.scene
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.opengl.Matrix
+import android.view.Choreographer
+import android.view.TextureView
+import com.google.android.filament.Engine
+import com.google.android.filament.IndirectLight
+import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Texture
+import com.google.android.filament.View
+import com.google.android.filament.android.UiHelper
+import com.google.android.filament.utils.Manipulator
+import com.google.android.filament.utils.ModelViewer
+import com.google.android.filament.utils.Utils
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Escena 3D de la Hilux con Filament.
+ * Convenciones del modelo (ver tools/blender/build_hilux.py): metros, frente +X, arriba +Y,
+ * ruedas wheel_FL/FR/RL/RR con el origen en el eje, materiales "Headlight" y "Taillight" emisivos.
+ */
+class HiluxScene(context: Context, private val textureView: TextureView) : Choreographer.FrameCallback {
+
+    // ---- Entradas que la interfaz actualiza ----
+    @Volatile var speedKmh = 0f
+    @Volatile var pitchDeg = 0f
+    @Volatile var rollDeg = 0f
+    @Volatile var lightsOn = true
+
+    private val engine = Engine.create()
+    private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply { isOpaque = false }
+    private val manipulator = Manipulator.Builder()
+        .targetPosition(0f, 0.2f, 0f)
+        .orbitHomePosition(7.6f, 2.7f, 6.9f)   // 3/4 delantero derecho, como en la referencia
+        .zoomSpeed(0.05f)
+        .orbitSpeed(0.004f, 0.004f)
+        .viewport(max(1, textureView.width), max(1, textureView.height))
+        .build(Manipulator.Mode.ORBIT)
+    private val viewer = ModelViewer(textureView, engine, uiHelper, manipulator)
+    private val choreographer = Choreographer.getInstance()
+
+    private var center = floatArrayOf(0f, 0f, 0f)
+    private var groundY = 0f
+    private val wheels = mutableListOf<Pair<Int, FloatArray>>()   // instancia de transform + matriz base
+    private val headlights = mutableListOf<MaterialInstance>()
+    private val taillights = mutableListOf<MaterialInstance>()
+
+    private var startNanos = 0L
+    private var lastNanos = 0L
+    private var wheelAngle = 0f
+    private var smoothPitch = 0f
+    private var smoothRoll = 0f
+    private var lightLevel = 0f
+
+    init {
+        textureView.isOpaque = false
+        viewer.cameraFocalLength = 38f
+        viewer.view.blendMode = View.BlendMode.TRANSLUCENT
+        viewer.view.antiAliasing = View.AntiAliasing.FXAA
+        viewer.renderer.clearOptions = viewer.renderer.clearOptions.apply {
+            clear = true
+            clearColor = floatArrayOf(0f, 0f, 0f, 0f)
+        }
+        viewer.scene.indirectLight = buildStudioLight()
+        loadModel(context)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun enableTouchOrbit() = textureView.setOnTouchListener(viewer)
+
+    private var running = false
+
+    fun start(resetIntro: Boolean) {
+        if (resetIntro) startNanos = 0L
+        if (running) return
+        running = true
+        lastNanos = 0L
+        choreographer.postFrameCallback(this)
+    }
+
+    fun stop() {
+        running = false
+        choreographer.removeFrameCallback(this)
+    }
+
+    fun destroy() {
+        stop()
+        runCatching {
+            viewer.destroyModel()
+            uiHelper.detach()
+            engine.destroy()
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        choreographer.postFrameCallback(this)
+        if (startNanos == 0L) startNanos = frameTimeNanos
+        if (lastNanos == 0L) lastNanos = frameTimeNanos
+        val dt = ((frameTimeNanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
+        val t = (frameTimeNanos - startNanos) / 1e9f
+        lastNanos = frameTimeNanos
+
+        updateRoot(t, dt)
+        updateWheels(dt)
+        updateLights(dt)
+        viewer.render(frameTimeNanos)
+    }
+
+    // ---------------- Modelo ----------------
+
+    private fun loadModel(context: Context) {
+        val bytes = context.assets.open("models/hilux.glb").use { it.readBytes() }
+        val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
+        viewer.loadModelGlb(buffer)
+        val asset = viewer.asset ?: return
+
+        val box = asset.boundingBox
+        center = box.center.copyOf()
+        groundY = -box.halfExtent[1]  // tras centrar, el suelo queda en -halfExtentY
+
+        val tm = engine.transformManager
+        for (name in listOf("wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR")) {
+            val entity = asset.getFirstEntityByName(name)
+            if (entity == 0) continue
+            val inst = tm.getInstance(entity)
+            wheels += inst to tm.getTransform(inst, FloatArray(16))
+        }
+
+        val rm = engine.renderableManager
+        for (entity in asset.renderableEntities) {
+            val ri = rm.getInstance(entity)
+            for (p in 0 until rm.getPrimitiveCount(ri)) {
+                val mi = rm.getMaterialInstanceAt(ri, p)
+                when (mi.name) {
+                    "Headlight" -> headlights += mi
+                    "Taillight" -> taillights += mi
+                }
+            }
+        }
+    }
+
+    private val root = FloatArray(16)
+
+    /** Entrada animada (gira 140° y se asienta) + inclinación real del vehículo. */
+    private fun updateRoot(t: Float, dt: Float) {
+        val asset = viewer.asset ?: return
+        val intro = easeOutCubic(min(1f, t / 2.6f))
+        val yaw = (1f - intro) * 140f
+        val drop = (1f - intro) * 0.6f
+
+        val k = 1f - exp(-dt * 6f)  // suavizado
+        smoothPitch += (pitchDeg.coerceIn(-35f, 35f) - smoothPitch) * k
+        smoothRoll += (rollDeg.coerceIn(-35f, 35f) - smoothRoll) * k
+
+        Matrix.setIdentityM(root, 0)
+        Matrix.translateM(root, 0, 0f, drop, 0f)
+        Matrix.translateM(root, 0, 0f, groundY, 0f)          // pivote en el suelo
+        Matrix.rotateM(root, 0, smoothPitch, 0f, 0f, 1f)      // nariz arriba = +Z
+        Matrix.rotateM(root, 0, smoothRoll, 1f, 0f, 0f)       // lado derecho abajo = +X
+        Matrix.rotateM(root, 0, yaw, 0f, 1f, 0f)
+        Matrix.translateM(root, 0, 0f, -groundY, 0f)
+        Matrix.translateM(root, 0, -center[0], -center[1], -center[2])
+
+        val tm = engine.transformManager
+        tm.setTransform(tm.getInstance(asset.root), root)
+    }
+
+    private val wheelTmp = FloatArray(16)
+
+    private fun updateWheels(dt: Float) {
+        // rueda 265/65R17 ≈ 0.77 m de diámetro
+        val degPerSec = (speedKmh / 3.6f) / (PI.toFloat() * 0.77f) * 360f
+        wheelAngle = (wheelAngle + degPerSec * dt) % 360f
+        val tm = engine.transformManager
+        for ((inst, base) in wheels) {
+            Matrix.rotateM(wheelTmp, 0, base, 0, -wheelAngle, 0f, 0f, 1f)
+            tm.setTransform(inst, wheelTmp)
+        }
+    }
+
+    private fun updateLights(dt: Float) {
+        val target = if (lightsOn) 1f else 0f
+        lightLevel += (target - lightLevel) * (1f - exp(-dt * 4f))
+        val h = lightLevel * 40f
+        val r = lightLevel * 30f
+        headlights.forEach { runCatching { it.setParameter("emissiveFactor", h * 0.9f, h * 0.95f, h) } }
+        taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, r * 0.04f, r * 0.03f) } }
+    }
+
+    // ---------------- Iluminación de estudio procedural ----------------
+
+    /**
+     * Entorno tipo estudio generado en código (sin archivos): cielo gris azulado, franja
+     * brillante en el horizonte (el reflejo largo sobre la pintura) y dos softboxes.
+     */
+    private fun buildStudioLight(): IndirectLight {
+        val size = 64
+        val levels = 7
+        val faceBytes = size * size * 3 * 4
+        val buffer = ByteBuffer.allocateDirect(faceBytes * 6).order(ByteOrder.nativeOrder())
+        val fb = buffer.asFloatBuffer()
+        for (face in 0 until 6) {
+            for (y in 0 until size) for (x in 0 until size) {
+                val u = 2f * (x + 0.5f) / size - 1f
+                val v = 2f * (y + 0.5f) / size - 1f
+                val d = when (face) {
+                    0 -> floatArrayOf(1f, -v, -u)
+                    1 -> floatArrayOf(-1f, -v, u)
+                    2 -> floatArrayOf(u, 1f, v)
+                    3 -> floatArrayOf(u, -1f, -v)
+                    4 -> floatArrayOf(u, -v, 1f)
+                    else -> floatArrayOf(-u, -v, -1f)
+                }
+                val c = studio(d)
+                fb.put(c[0]); fb.put(c[1]); fb.put(c[2])
+            }
+        }
+        val texture = Texture.Builder()
+            .width(size).height(size).levels(levels)
+            .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
+            .format(Texture.InternalFormat.R11F_G11F_B10F)
+            .build(engine)
+        val pbd = Texture.PixelBufferDescriptor(buffer, Texture.Format.RGB, Texture.Type.FLOAT)
+        val offsets = IntArray(6) { it * faceBytes }
+        texture.generatePrefilterMipmap(engine, pbd, offsets, Texture.PrefilterOptions())
+
+        return IndirectLight.Builder()
+            .reflections(texture)
+            .irradiance(1, floatArrayOf(0.55f, 0.58f, 0.62f))
+            .intensity(28_000f)
+            .build(engine)
+    }
+
+    private fun studio(dir: FloatArray): FloatArray {
+        val len = sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
+        val x = dir[0] / len; val y = dir[1] / len; val z = dir[2] / len
+        var r: Float; var g: Float; var b: Float
+        if (y >= 0f) {
+            r = lerp(0.55f, 0.22f, y); g = lerp(0.58f, 0.25f, y); b = lerp(0.62f, 0.30f, y)
+        } else {
+            r = 0.035f; g = 0.037f; b = 0.04f
+        }
+        val band = 1.4f * exp(-(y / 0.05f) * (y / 0.05f))
+        r += band; g += band; b += band
+        if (y > 0.88f) { r += 2.2f; g += 2.2f; b += 2.3f }                       // panel cenital
+        val key = x * 0.55f + y * 0.45f + z * 0.70f
+        if (key > 0.96f) { r += 5f; g += 5f; b += 5f }                          // softbox principal
+        val rim = -x * 0.70f + y * 0.30f - z * 0.65f
+        if (rim > 0.97f) { r += 2.5f; g += 2.8f; b += 3.2f }                    // contraluz frío
+        return floatArrayOf(r, g, b)
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+    private fun easeOutCubic(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
+
+    companion object {
+        init { Utils.init() }
+    }
+}

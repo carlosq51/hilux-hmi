@@ -1,0 +1,129 @@
+package pe.hilux.link
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.LaunchedEffect
+import pe.hilux.update.UpdateCard
+import pe.hilux.update.Updater
+import kotlin.math.roundToInt
+
+private val Bg = Color(0xFF06090D)
+private val Fg = Color(0xFFEEF2F6)
+private val Dim = Color(0xFF8592A0)
+private val Cool = Color(0xFF5FD4FF)
+private val Ok = Color(0xFF3FE08E)
+private val Red = Color(0xFFE5333B)
+
+class MainActivity : ComponentActivity() {
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { start() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val updater = Updater(applicationContext, BuildConfig.UPDATE_REPO, "hilux-link.apk", BuildConfig.VERSION_NAME)
+        setContent {
+            LaunchedEffect(Unit) { updater.check() }
+            LinkScreen(updater, onStart = ::requestAndStart, onStop = ::stop, onCalibrate = ::calibrate)
+        }
+    }
+
+    private fun requestAndStart() {
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else start()
+    }
+
+    private fun start() = ContextCompat.startForegroundService(this, Intent(this, LinkService::class.java))
+    private fun stop() { startService(Intent(this, LinkService::class.java).setAction(LinkService.ACTION_STOP)) }
+    private fun calibrate() { startService(Intent(this, LinkService::class.java).setAction(LinkService.ACTION_CALIBRATE)) }
+}
+
+@Composable
+private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit, onCalibrate: () -> Unit) {
+    val s by LinkService.status.collectAsStateWithLifecycle()
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(40.dp))
+        Text("HILUX LINK", color = Fg, fontSize = 26.sp, letterSpacing = 8.sp, fontWeight = FontWeight.Light)
+        Spacer(Modifier.height(8.dp))
+        val (statusText, statusColor) = when {
+            !s.running -> "Detenido" to Dim
+            s.clients > 0 -> "Conectado al radio" to Ok
+            else -> "Esperando al radio…" to Cool
+        }
+        Text(statusText, color = statusColor, fontSize = 16.sp)
+
+        Spacer(Modifier.height(48.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Angle("CABECEO", s.pitch, s.running)
+            Angle("LATERAL", s.roll, s.running)
+        }
+
+        Spacer(Modifier.weight(1f))
+        UpdateCard(updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(20.dp))
+        Text(
+            "1. Activa el hotspot del celular y conecta el radio.\n" +
+                "2. Pon el celular fijo en su soporte.\n" +
+                "3. Con la camioneta en plano, toca Calibrar.",
+            color = Dim, fontSize = 13.sp, textAlign = TextAlign.Start, lineHeight = 20.sp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onClick = onCalibrate, enabled = s.running, modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(14.dp)) {
+            Text("Calibrar (camioneta en plano)", color = if (s.running) Cool else Dim)
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = if (s.running) onStop else onStart,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = if (s.running) Color(0xFF1A222C) else Red),
+        ) {
+            Text(if (s.running) "Detener" else "Iniciar enlace", color = Fg, fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun Angle(label: String, value: Float, active: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            if (active) "${if (value >= 0.5f) "+" else ""}${value.roundToInt()}°" else "--",
+            color = if (active) Fg else Dim, fontSize = 56.sp, fontWeight = FontWeight.Thin,
+        )
+        Text(label, color = Dim, fontSize = 12.sp, letterSpacing = 3.sp)
+    }
+}

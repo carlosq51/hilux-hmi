@@ -1,0 +1,90 @@
+package pe.hilux.hmi.ui
+
+import android.view.TextureView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import pe.hilux.hmi.scene.HiluxScene
+import pe.hilux.hmi.ui.theme.Hmi
+import pe.hilux.hmi.vehicle.VehicleState
+
+/** Escenario central: piso iluminado + Hilux 3D (Filament) que se puede girar con el dedo. */
+@Composable
+fun VehicleStage(state: VehicleState, revealed: Boolean, modifier: Modifier = Modifier) {
+    var scene by remember { mutableStateOf<HiluxScene?>(null) }
+    val floor by animateFloatAsState(if (revealed) 1f else 0f, tween(1800), label = "floor")
+
+    Box(modifier) {
+        // Piso: halo elíptico + línea de luz, da sensación de "showroom"
+        Canvas(Modifier.fillMaxSize()) {
+            val cy = size.height * 0.70f
+            scale(1f, 0.22f, pivot = Offset(size.width / 2, cy)) {
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Hmi.AccentCool.copy(alpha = 0.22f * floor), Color.Transparent),
+                        center = Offset(size.width / 2, cy), radius = size.width * 0.48f,
+                    ),
+                    radius = size.width * 0.48f, center = Offset(size.width / 2, cy),
+                )
+            }
+            drawRect(
+                Brush.horizontalGradient(listOf(Color.Transparent, Hmi.AccentCool.copy(alpha = 0.5f * floor), Color.Transparent)),
+                topLeft = Offset(size.width * 0.1f, cy + size.height * 0.11f),
+                size = Size(size.width * 0.8f, 1.5f),
+            )
+        }
+
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).also { tv ->
+                    scene = HiluxScene(ctx, tv).also { it.enableTouchOrbit() }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+
+    // Arranca la animación de entrada cuando termina la bienvenida.
+    LaunchedEffect(revealed, scene) { if (revealed) scene?.start(resetIntro = true) }
+
+    // Sin renderizar mientras el launcher está en segundo plano (ahorra GPU para Waze, etc.).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, scene) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_PAUSE -> scene?.stop()
+                Lifecycle.Event.ON_RESUME -> if (revealed) scene?.start(resetIntro = false)
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    DisposableEffect(Unit) { onDispose { scene?.destroy() } }
+
+    scene?.apply {
+        speedKmh = state.speedKmh
+        pitchDeg = state.pitchDeg
+        rollDeg = state.rollDeg
+        lightsOn = state.headlightsOn
+    }
+}

@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+# Llave de firma: NUNCA al repositorio (respaldarla aparte: sin ella no se pueden publicar actualizaciones)
+keystore/
+dist/
+tools/blender/out/
