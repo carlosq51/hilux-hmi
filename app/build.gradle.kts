@@ -44,6 +44,9 @@ android {
             signingConfig = signing
         }
     }
+    lint {
+        checkReleaseBuilds = false   // ahorra memoria y descargas al publicar
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

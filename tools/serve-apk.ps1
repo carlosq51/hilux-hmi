@@ -1,4 +1,4 @@
-# Sirve el APK por WiFi para instalarlo desde el navegador del radio.
+﻿# Sirve el APK por WiFi para instalarlo desde el navegador del radio.
 # Uso: powershell -ExecutionPolicy Bypass -File tools\serve-apk.ps1
 # Para la app del celular:  -Module phone
 param([int]$Port = 8000, [string]$Module = 'app')

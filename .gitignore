@@ -10,3 +10,6 @@ captures/
 keystore/
 dist/
 tools/blender/out/
+
+# Volcados de memoria de Gradle/Java
+*.hprof

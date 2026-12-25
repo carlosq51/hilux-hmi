@@ -1,4 +1,4 @@
-# Publica una versión nueva de las dos apps en GitHub Releases.
+﻿# Publica una versión nueva de las dos apps en GitHub Releases.
 # Uso:  powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.3.0 -Notes "Modelo 3D nuevo"
 # Los radios y celulares con la app la detectan solos (o con "Buscar actualización").
 param(
@@ -15,10 +15,11 @@ if (-not $gh) { $gh = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages
 if (-not (Test-Path 'keystore\keystore.properties')) { throw 'Falta keystore\keystore.properties: sin la llave las apps no se podrán actualizar.' }
 
 # 1. Subir versión (versionCode +1)
-$props = Get-Content gradle.properties
+$propsPath = Join-Path $root 'gradle.properties'
+$props = [System.IO.File]::ReadAllLines($propsPath, [System.Text.Encoding]::UTF8)
 $code = [int](($props | Where-Object { $_ -match '^hmi.versionCode=' }) -replace 'hmi.versionCode=', '') + 1
 $props = $props -replace '^hmi.versionName=.*', "hmi.versionName=$Version" -replace '^hmi.versionCode=.*', "hmi.versionCode=$code"
-Set-Content gradle.properties $props -Encoding utf8
+[System.IO.File]::WriteAllLines($propsPath, $props, (New-Object System.Text.UTF8Encoding $false))
 Write-Host "Versión $Version (code $code)"
 
 # 2. Compilar
