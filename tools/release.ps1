@@ -34,7 +34,7 @@ Copy-Item phone\build\outputs\apk\release\phone-release.apk dist\hilux-link.apk 
 & $git add -A
 & $git commit -m "Versión $Version" | Out-Null
 & $git tag "v$Version"
-& $git push --follow-tags
+& $git push origin HEAD "v$Version"   # la etiqueta es ligera: --follow-tags no la subiría
 if ($LASTEXITCODE -ne 0) { throw 'Falló git push' }
 
 # 4. Release con los APK
