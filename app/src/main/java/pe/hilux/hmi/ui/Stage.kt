@@ -26,12 +26,30 @@ import androidx.lifecycle.LifecycleEventObserver
 import pe.hilux.hmi.scene.HiluxScene
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.hmi.vehicle.VehicleState
+import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.WeatherKind
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.delay
+import kotlin.random.Random
 
 /** Escenario central: piso iluminado + Hilux 3D (Filament) que se puede girar con el dedo. */
 @Composable
-fun VehicleStage(state: VehicleState, revealed: Boolean, modifier: Modifier = Modifier) {
+fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, modifier: Modifier = Modifier) {
     var scene by remember { mutableStateOf<HiluxScene?>(null) }
     val floor by animateFloatAsState(if (revealed) 1f else 0f, tween(1800), label = "floor")
+    val flash = remember { Animatable(0f) }
+
+    // Tormenta: relámpagos cada 5-14 s (a veces dobles)
+    LaunchedEffect(ambience.kind) {
+        while (ambience.kind == WeatherKind.STORM) {
+            delay(Random.nextLong(5_000, 14_000))
+            repeat(if (Random.nextFloat() < 0.4f) 2 else 1) {
+                scene?.lightning()
+                flash.snapTo(1f)
+                flash.animateTo(0f, tween(350))
+            }
+        }
+    }
 
     Box(modifier) {
         // Piso: halo elíptico + línea de luz, da sensación de "showroom"
@@ -61,6 +79,8 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, modifier: Modifier = Mo
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        WeatherParticles(ambience, flash.value, Modifier.fillMaxSize())
     }
 
     // Arranca la animación de entrada cuando termina la bienvenida.
@@ -86,5 +106,6 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, modifier: Modifier = Mo
         pitchDeg = state.pitchDeg
         rollDeg = state.rollDeg
         lightsOn = state.headlightsOn
+        this.ambience = ambience
     }
 }

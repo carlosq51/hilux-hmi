@@ -14,6 +14,8 @@ import com.google.android.filament.android.UiHelper
 import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.google.android.filament.utils.Utils
+import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.WeatherKind
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -34,6 +36,11 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
     @Volatile var pitchDeg = 0f
     @Volatile var rollDeg = 0f
     @Volatile var lightsOn = true
+    @Volatile var ambience = Ambience()
+
+    /** Relámpago: destello de luz que se apaga en ~0.3 s. */
+    fun lightning() { flash = 1f }
+    @Volatile private var flash = 0f
 
     private val engine = Engine.create()
     private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply { isOpaque = false }
@@ -52,6 +59,11 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
     private val wheels = mutableListOf<Pair<Int, FloatArray>>()   // instancia de transform + matriz base
     private val headlights = mutableListOf<MaterialInstance>()
     private val taillights = mutableListOf<MaterialInstance>()
+    private val paint = mutableListOf<MaterialInstance>()
+    private lateinit var indirect: IndirectLight
+
+    /** Iluminación actual (se interpola hacia la del clima elegido). */
+    private val cur = Lighting(110_000f, floatArrayOf(1f, 0.96f, 0.9f), 28_000f, 0.22f, 1f)
 
     private var startNanos = 0L
     private var lastNanos = 0L
@@ -69,7 +81,8 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
             clear = true
             clearColor = floatArrayOf(0f, 0f, 0f, 0f)
         }
-        viewer.scene.indirectLight = buildStudioLight()
+        indirect = buildStudioLight()
+        viewer.scene.indirectLight = indirect
         loadModel(context)
     }
 
@@ -110,6 +123,7 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
 
         updateRoot(t, dt)
         updateWheels(dt)
+        updateAmbience(dt)
         updateLights(dt)
         viewer.render(frameTimeNanos)
     }
@@ -142,6 +156,7 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
                 when (mi.name) {
                     "Headlight" -> headlights += mi
                     "Taillight" -> taillights += mi
+                    "Paint" -> paint += mi
                 }
             }
         }
@@ -186,11 +201,51 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
         }
     }
 
+    // ---------------- Clima ----------------
+
+    private class Lighting(
+        var sun: Float, val sunColor: FloatArray, var ibl: Float, var roughness: Float, var lamps: Float,
+    )
+
+    /** Valores de luz por clima (lux para el sol y el ambiente; la cámara está fija en "día soleado"). */
+    private fun targetFor(a: Ambience): Lighting {
+        val day = when (a.kind) {
+            WeatherKind.CLEAR -> Lighting(110_000f, floatArrayOf(1f, 0.95f, 0.86f), 28_000f, 0.22f, 1f)
+            WeatherKind.CLOUDY -> Lighting(22_000f, floatArrayOf(0.95f, 0.97f, 1f), 30_000f, 0.25f, 1.3f)
+            WeatherKind.RAIN -> Lighting(8_000f, floatArrayOf(0.85f, 0.9f, 1f), 19_000f, 0.05f, 1.8f)   // pintura mojada
+            WeatherKind.STORM -> Lighting(4_000f, floatArrayOf(0.8f, 0.85f, 1f), 13_000f, 0.04f, 2.2f)
+            WeatherKind.SNOW -> Lighting(30_000f, floatArrayOf(0.92f, 0.96f, 1f), 42_000f, 0.3f, 1.4f)
+        }
+        if (!a.night) return day
+        // Noche: luz de luna fría, ambiente bajo y faros protagonistas
+        return Lighting(2_500f, floatArrayOf(0.6f, 0.7f, 1f), day.ibl * 0.22f, day.roughness, 3f)
+    }
+
+    private fun updateAmbience(dt: Float) {
+        val target = targetFor(ambience)
+        val k = 1f - exp(-dt * 1.5f)   // transición de ~2 s
+        cur.sun += (target.sun - cur.sun) * k
+        cur.ibl += (target.ibl - cur.ibl) * k
+        cur.roughness += (target.roughness - cur.roughness) * k
+        cur.lamps += (target.lamps - cur.lamps) * k
+        for (i in 0..2) cur.sunColor[i] += (target.sunColor[i] - cur.sunColor[i]) * k
+        flash = max(0f, flash - dt * 3.5f)
+
+        val lm = engine.lightManager
+        val li = lm.getInstance(viewer.light)
+        if (li != 0) {
+            lm.setIntensity(li, cur.sun)
+            lm.setColor(li, cur.sunColor[0], cur.sunColor[1], cur.sunColor[2])
+        }
+        indirect.intensity = cur.ibl + flash * 140_000f
+        paint.forEach { runCatching { it.setParameter("roughnessFactor", cur.roughness) } }
+    }
+
     private fun updateLights(dt: Float) {
         val target = if (lightsOn) 1f else 0f
         lightLevel += (target - lightLevel) * (1f - exp(-dt * 4f))
-        val h = lightLevel * 40f
-        val r = lightLevel * 30f
+        val h = lightLevel * 40f * cur.lamps
+        val r = lightLevel * 30f * cur.lamps
         headlights.forEach { runCatching { it.setParameter("emissiveFactor", h * 0.9f, h * 0.95f, h) } }
         taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, r * 0.04f, r * 0.03f) } }
     }

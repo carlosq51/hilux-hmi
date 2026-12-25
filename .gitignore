@@ -13,3 +13,6 @@ tools/blender/out/
 
 # Volcados de memoria de Gradle/Java
 *.hprof
+
+# Modelos fuente descargados (pesados y con licencias de terceros)
+tools/blender/source/

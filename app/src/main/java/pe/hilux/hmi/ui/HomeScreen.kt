@@ -32,6 +32,15 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbSunny
+import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.WeatherKind
+import pe.hilux.hmi.vehicle.WeatherMode
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,6 +74,7 @@ fun HomeScreen(
     state: VehicleState,
     revealed: Boolean,
     updateVersion: String?,
+    weather: WeatherUi,
     onOpenDrawer: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
@@ -72,21 +82,18 @@ fun HomeScreen(
     Box(
         Modifier.fillMaxSize().background(Hmi.Background)
     ) {
-        // Fondo con profundidad: halo azul profundo detrás de la camioneta + viñeta
+        // Cielo según el clima + viñeta inferior
+        WeatherBackdrop(weather.ambience, Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.radialGradient(
-                listOf(Hmi.BackgroundLift, Hmi.Background),
-                center = Offset(size.width / 2, size.height * 0.55f), radius = size.width * 0.55f,
-            ))
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = size.height * 0.7f))
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
-            TopBar(state, updateVersion, onOpenDiagnostics)
+            TopBar(state, updateVersion, onOpenDiagnostics, weather)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 DriveColumn(state, Modifier.width(290.dp).fillMaxHeight())
-                VehicleStage(state, revealed, Modifier.weight(1f).fillMaxHeight())
+                VehicleStage(state, revealed, weather.ambience, Modifier.weight(1f).fillMaxHeight())
                 OffroadColumn(state, Modifier.width(290.dp).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))
@@ -110,14 +117,16 @@ fun HomeScreen(
 // ---------------- Barra superior ----------------
 
 @Composable
-private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> Unit) {
+private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> Unit, weather: WeatherUi) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(1000) } }
     Box(Modifier.fillMaxWidth().height(40.dp)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
             Text("HILUX", color = Hmi.Text, fontSize = 17.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Light)
             Spacer(Modifier.width(8.dp))
             Text("SRV 4×4", color = Hmi.Accent, fontSize = 11.sp, letterSpacing = 2.sp)
+            Spacer(Modifier.width(20.dp))
+            WeatherChip(weather)
         }
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(now), color = Hmi.Text, fontSize = 24.sp, fontWeight = FontWeight.Light)
@@ -138,6 +147,41 @@ private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> 
                 color = Hmi.TextDim, fontSize = 13.sp,
             )
         }
+    }
+}
+
+/** Estado del clima para la interfaz. */
+class WeatherUi(
+    val ambience: Ambience,
+    val mode: WeatherMode,
+    val temperatureC: Float?,
+    val onCycle: () -> Unit,
+)
+
+/** Chip del clima: ícono + temperatura + modo. Tocar = siguiente modo (Auto, Sol, Nublado, …). */
+@Composable
+private fun WeatherChip(w: WeatherUi) {
+    val icon = when {
+        w.ambience.night && w.ambience.kind == WeatherKind.CLEAR -> Icons.Rounded.NightsStay
+        w.ambience.kind == WeatherKind.CLEAR -> Icons.Rounded.WbSunny
+        w.ambience.kind == WeatherKind.CLOUDY -> Icons.Rounded.Cloud
+        w.ambience.kind == WeatherKind.RAIN -> Icons.Rounded.WaterDrop
+        w.ambience.kind == WeatherKind.STORM -> Icons.Rounded.FlashOn
+        else -> Icons.Rounded.AcUnit
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF)).clickable(onClick = w.onCycle)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = Hmi.Text, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        if (w.temperatureC != null && !w.temperatureC.isNaN()) {
+            Text("${w.temperatureC.roundToInt()}°", color = Hmi.Text, fontSize = 13.sp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(w.mode.label.uppercase(), color = if (w.mode == WeatherMode.AUTO) Hmi.TextDim else Hmi.AccentCool,
+            fontSize = 10.sp, letterSpacing = 1.5.sp)
     }
 }
 
