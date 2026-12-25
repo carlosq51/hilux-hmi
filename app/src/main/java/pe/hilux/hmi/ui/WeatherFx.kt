@@ -71,7 +71,7 @@ fun WeatherBackdrop(ambience: Ambience, modifier: Modifier = Modifier) {
         drawRect(Brush.radialGradient(listOf(haloC, Color.Transparent), Offset(size.width / 2, size.height * 0.58f), size.width * 0.5f))
 
         if (sun > 0.01f) {
-            val c = Offset(size.width * 0.78f, size.height * 0.10f)
+            val c = Offset(size.width * 0.66f, size.height * 0.13f)
             drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE2A8).copy(alpha = 0.35f * sun), Color.Transparent), c, size.width * 0.28f),
                 size.width * 0.28f, c)
             drawCircle(Color(0xFFFFF4DC).copy(alpha = 0.9f * sun), size.width * 0.018f, c)
@@ -81,7 +81,7 @@ fun WeatherBackdrop(ambience: Ambience, modifier: Modifier = Modifier) {
                 val a = (0.4f + 0.6f * (0.5f + 0.5f * sin(t * 1.3f + ph))) * moon
                 drawCircle(Color.White.copy(alpha = a * 0.8f), 1.2f + (ph % 1f), Offset(x * size.width, y * size.height))
             }
-            val c = Offset(size.width * 0.80f, size.height * 0.12f)
+            val c = Offset(size.width * 0.67f, size.height * 0.14f)
             drawCircle(Brush.radialGradient(listOf(Color(0xFFBFD4FF).copy(alpha = 0.25f * moon), Color.Transparent), c, size.width * 0.12f),
                 size.width * 0.12f, c)
             drawCircle(Color(0xFFE8EEFF).copy(alpha = moon), size.width * 0.014f, c)

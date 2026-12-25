@@ -74,7 +74,10 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
         AndroidView(
             factory = { ctx ->
                 TextureView(ctx).also { tv ->
-                    scene = HiluxScene(ctx, tv).also { it.enableTouchOrbit() }
+                    // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
+                    if (android.os.Build.HARDWARE != "ranchu") {
+                        scene = HiluxScene(ctx, tv).also { it.enableTouchOrbit() }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize(),

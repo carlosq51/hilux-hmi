@@ -1,19 +1,29 @@
-"""Render de vista previa: blender -b out/hilux.blend -P preview.py -- salida.png"""
+"""Render de vista previa: blender -b out/hilux.blend -P preview.py -- salida.png [34|side|front|rear]"""
 import math
 import sys
 
 import bpy
 from mathutils import Vector
 
-out = sys.argv[sys.argv.index("--") + 1]
+args = sys.argv[sys.argv.index("--") + 1:]
+out = args[0]
+view = args[1] if len(args) > 1 else "34"
 scene = bpy.context.scene
 
 cam_data = bpy.data.cameras.new("Cam")
-cam_data.lens = 40
 cam = bpy.data.objects.new("Cam", cam_data)
 scene.collection.objects.link(cam)
-cam.location = (6.2, -5.4, 2.6)
-direction = Vector((0.0, 0.0, 0.85)) - cam.location
+positions = {
+    "34": ((6.2, -5.4, 2.6), 40),       # 3/4 delantero derecho (como en la app)
+    "side": ((0.0, -11.0, 0.95), 50),   # lateral derecho, para comparar silueta
+    "front": ((9.0, 0.0, 1.0), 50),
+    "rear": ((-6.0, -5.0, 2.4), 40),
+}
+cam.location, cam_data.lens = positions[view]
+if view == "side":
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = 6.2
+direction = Vector((0.0, 0.0, 0.9)) - cam.location
 cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 scene.camera = cam
 
@@ -24,8 +34,8 @@ scene.collection.objects.link(sun)
 
 world = bpy.data.worlds.new("World")
 world.use_nodes = True
-world.node_tree.nodes["Background"].inputs[0].default_value = (0.05, 0.06, 0.08, 1)
-world.node_tree.nodes["Background"].inputs[1].default_value = 1.5
+world.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.58, 0.62, 1)
+world.node_tree.nodes["Background"].inputs[1].default_value = 0.8
 scene.world = world
 
 bpy.ops.mesh.primitive_plane_add(size=30)

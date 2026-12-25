@@ -38,6 +38,10 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
     @Volatile var lightsOn = true
     @Volatile var ambience = Ambience()
 
+    /** false si la GPU no soporta GLES 3: la escena queda vacía (no se renderiza). */
+    var supported = true
+        private set
+
     /** Relámpago: destello de luz que se apaga en ~0.3 s. */
     fun lightning() { flash = 1f }
     @Volatile private var flash = 0f
@@ -83,7 +87,9 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
         }
         indirect = buildStudioLight()
         viewer.scene.indirectLight = indirect
-        loadModel(context)
+        // Los materiales glTF necesitan GLES 3 (nivel 1). En GPUs más viejas se omite el 3D en vez de cerrarse.
+        supported = engine.activeFeatureLevel != Engine.FeatureLevel.FEATURE_LEVEL_0
+        if (supported) loadModel(context)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -92,6 +98,7 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
     private var running = false
 
     fun start(resetIntro: Boolean) {
+        if (!supported) return
         if (resetIntro) startNanos = 0L
         if (running) return
         running = true
@@ -278,20 +285,27 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
                 fb.put(c[0]); fb.put(c[1]); fb.put(c[2])
             }
         }
-        val texture = Texture.Builder()
-            .width(size).height(size).levels(levels)
-            .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
-            .format(Texture.InternalFormat.R11F_G11F_B10F)
-            .build(engine)
-        val pbd = Texture.PixelBufferDescriptor(buffer, Texture.Format.RGB, Texture.Type.FLOAT)
-        val offsets = IntArray(6) { it * faceBytes }
-        texture.generatePrefilterMipmap(engine, pbd, offsets, Texture.PrefilterOptions())
-
-        return IndirectLight.Builder()
-            .reflections(texture)
+        val builder = IndirectLight.Builder()
             .irradiance(1, floatArrayOf(0.55f, 0.58f, 0.62f))
             .intensity(28_000f)
-            .build(engine)
+
+        // No todas las GPU soportan texturas flotantes (p. ej. emuladores GLES 2): sin reflejos antes que cerrarse.
+        val format = listOf(Texture.InternalFormat.R11F_G11F_B10F, Texture.InternalFormat.RGB16F, Texture.InternalFormat.RGBA16F)
+            .firstOrNull { Texture.isTextureFormatSupported(engine, it) }
+        if (format != null) {
+            runCatching {
+                val texture = Texture.Builder()
+                    .width(size).height(size).levels(levels)
+                    .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
+                    .format(format)
+                    .build(engine)
+                val pbd = Texture.PixelBufferDescriptor(buffer, Texture.Format.RGB, Texture.Type.FLOAT)
+                val offsets = IntArray(6) { it * faceBytes }
+                texture.generatePrefilterMipmap(engine, pbd, offsets, Texture.PrefilterOptions())
+                builder.reflections(texture)
+            }
+        }
+        return builder.build(engine)
     }
 
     private fun studio(dir: FloatArray): FloatArray {
