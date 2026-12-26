@@ -65,7 +65,12 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
             ActionButton("Abrir opciones de desarrollador") { openDeveloperOptions(context) }
             ActionButton("Ajustes del sistema") { context.tryStart(Intent(Settings.ACTION_SETTINGS)) }
         }
-        Spacer(Modifier.height(4.dp))
+        // Créditos de los modelos 3D (requisito de la licencia CC BY 4.0)
+        Text(
+            "Modelos 3D (CC BY 4.0): \"Toyota Hilux Revo Prerunner 2021\" por Asadawut.Kaewma · " +
+                "\"TOYOTA HILUX 2026\" por GARAGISTA (Sketchfab). Clima: Open-Meteo.",
+            color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp),
+        )
         SelectionContainer {
             Text(report, color = Hmi.Text, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.verticalScroll(rememberScrollState()))

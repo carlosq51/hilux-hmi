@@ -21,6 +21,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import pe.hilux.hmi.scene.HiluxScene
@@ -36,6 +48,8 @@ import kotlin.random.Random
 @Composable
 fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, modifier: Modifier = Modifier) {
     var scene by remember { mutableStateOf<HiluxScene?>(null) }
+    val prefs = LocalContext.current.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE)
+    var model by remember { mutableStateOf(prefs.getString("model", null)?.takeIf { it in HiluxScene.MODELS } ?: "2021") }
     val floor by animateFloatAsState(if (revealed) 1f else 0f, tween(1800), label = "floor")
     val flash = remember { Animatable(0f) }
 
@@ -71,19 +85,52 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
             )
         }
 
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).also { tv ->
-                    // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
-                    if (android.os.Build.HARDWARE != "ranchu") {
-                        scene = HiluxScene(ctx, tv).also { it.enableTouchOrbit() }
+        // Al cambiar de modelo se recrea la vista 3D (y se libera la anterior).
+        key(model) {
+            val holder = remember { arrayOfNulls<HiluxScene>(1) }
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
+                        if (android.os.Build.HARDWARE != "ranchu") {
+                            val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL)
+                            s.enableTouchOrbit()
+                            holder[0] = s
+                            scene = s
+                        }
                     }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            DisposableEffect(Unit) {
+                onDispose {
+                    holder[0]?.destroy()
+                    if (scene === holder[0]) scene = null
                 }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+            }
+        }
 
         WeatherParticles(ambience, flash.value, Modifier.fillMaxSize())
+
+        // Selector de modelo: 2021 | 2026
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF)).padding(3.dp),
+        ) {
+            HiluxScene.MODELS.keys.forEach { year ->
+                val on = year == model
+                Text(
+                    year, color = if (on) Hmi.Text else Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.5.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(if (on) Hmi.AccentCool.copy(alpha = 0.18f) else Color.Transparent)
+                        .clickable {
+                            model = year
+                            prefs.edit().putString("model", year).apply()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
     }
 
     // Arranca la animación de entrada cuando termina la bienvenida.
@@ -102,7 +149,6 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    DisposableEffect(Unit) { onDispose { scene?.destroy() } }
 
     scene?.apply {
         speedKmh = state.speedKmh

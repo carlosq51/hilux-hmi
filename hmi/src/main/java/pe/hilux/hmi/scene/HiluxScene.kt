@@ -26,10 +26,14 @@ import kotlin.math.sqrt
 
 /**
  * Escena 3D de la Hilux con Filament.
- * Convenciones del modelo (ver tools/blender/build_hilux.py): metros, frente +X, arriba +Y,
+ * Modelos en assets/models (ver tools/blender/convert_model.py y CREDITS.md). Convenciones: metros, frente +X, arriba +Y,
  * ruedas wheel_FL/FR/RL/RR con el origen en el eje, materiales "Headlight" y "Taillight" emisivos.
  */
-class HiluxScene(context: Context, private val textureView: TextureView) : Choreographer.FrameCallback {
+class HiluxScene(
+    context: Context,
+    private val textureView: TextureView,
+    private val modelAsset: String = DEFAULT_MODEL,
+) : Choreographer.FrameCallback {
 
     // ---- Entradas que la interfaz actualiza ----
     @Volatile var speedKmh = 0f
@@ -138,7 +142,7 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
     // ---------------- Modelo ----------------
 
     private fun loadModel(context: Context) {
-        val bytes = context.assets.open("models/hilux.glb").use { it.readBytes() }
+        val bytes = context.assets.open(modelAsset).use { it.readBytes() }
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
         viewer.loadModelGlb(buffer)
         val asset = viewer.asset ?: return
@@ -332,5 +336,9 @@ class HiluxScene(context: Context, private val textureView: TextureView) : Chore
 
     companion object {
         init { Utils.init() }
+
+        /** Modelos disponibles: año -> archivo en assets. */
+        val MODELS = linkedMapOf("2021" to "models/hilux_2021.glb", "2026" to "models/hilux_2026.glb")
+        const val DEFAULT_MODEL = "models/hilux_2021.glb"
     }
 }
