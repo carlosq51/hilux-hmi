@@ -1,4 +1,4 @@
-"""Render de vista previa: blender -b out/hilux.blend -P preview.py -- salida.png [34|side|front|rear]"""
+"""Render de vista previa: blender -b out/hilux.blend -P preview.py -- salida.png [34|side|front|rear|low]"""
 import math
 import sys
 
@@ -18,14 +18,20 @@ positions = {
     "side": ((0.0, -11.0, 0.95), 50),   # lateral derecho, para comparar silueta
     "front": ((9.0, 0.0, 1.0), 50),
     "rear": ((-6.0, -5.0, 2.4), 40),
+    "low": ((5.0, -4.2, 0.30), 32),     # bajo, para ver la parte inferior (como al girar en la app)
 }
 cam.location, cam_data.lens = positions[view]
 if view == "side":
     cam_data.type = "ORTHO"
     cam_data.ortho_scale = 6.2
-direction = Vector((0.0, 0.0, 0.9)) - cam.location
+target = Vector((0.0, 0.0, 0.45 if view == "low" else 0.9))
+direction = target - cam.location
 cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 scene.camera = cam
+
+# Igual que la app (Filament): sin caras traseras en materiales de una cara
+for m in bpy.data.materials:
+    m.use_backface_culling = True
 
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 sun.data.energy = 4.0

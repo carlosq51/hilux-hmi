@@ -28,8 +28,7 @@ INTERIOR_2021 = {
     "plastic_int", "black_int", "black_matte_int", "seat_leather", "plastic_roof", "leather_int", "chrome_int",
     "chrome_matte_int", "black_int_2", "velvet_ground", "velvet_roof", "black_metallic_int", "seatbelt", "stitch_int",
     "ind_screen", "material", "ind_decal", "ind_1", "glass_dashboard", "Android_Auto", "Material_349",
-    "black_0",            # chasis, resortes y largueros (no se ven desde la cámara)
-    "plate_cover_titanium", "Material_361", "sticker_decal", "exhuast_revo", "black_matt",
+    "plate_cover_titanium", "Material_361", "sticker_decal",
 }
 CONFIGS = {
     "2021": dict(
@@ -41,12 +40,13 @@ CONFIGS = {
         opaque_glass=["windows_glass"],
         tire_mats=["tire"],
         static_mats=["brakepump", "HILUX_EX_WHEEL_DRUM_BRAKE_MAT", "HILUX_EX_WHEEL_TYRE_SHADOW_MAT"],
+        under=["black_0", "black_matt", "exhuast_revo"],   # chasis, resortes, escape: se ven al girar la camioneta
         length=5.33,
     ),
     "2026": dict(
         src=os.path.join(SRC, "toyota_hilux_2026", "scene.gltf"),
-        delete_mats={"Black_interior", "plate", "frame", "Black_satin.002", "black_satin", "W-rope", "Case", "bulp",
-                     "Black_underbody", "Silver_eh"},
+        delete_mats={"Black_interior", "plate", "W-rope", "Case", "bulp"},
+        under=["frame", "Black_satin.002", "black_satin", "Black_underbody", "Silver_eh"],   # piso, chasis, cardán
         paint=["body_paint"],
         head=["front_light_emissive"],
         tail=["red_emissive", "glass_red"],
@@ -56,7 +56,7 @@ CONFIGS = {
         length=5.32,
     ),
 }
-TARGET_TRIS = 90_000
+TARGET_TRIS = 200_000   # el Mali-G31 del radio dibuja esto a 30+ fps; el celular, de sobra
 MAX_TEX = 512
 
 argv = sys.argv[sys.argv.index("--") + 1:]
@@ -151,7 +151,7 @@ def wheel_of(c):
 # Objetos que abarcan varias ruedas (aros/tuercas unidos): separar por piezas sueltas
 for o in meshes():
     names = mat_names(o)
-    if names and names[0] in cfg["static_mats"]:
+    if names and (names[0] in cfg["static_mats"] or names[0] in cfg["under"]):
         continue
     a, b = bbox(o)
     if (b - a).z < radius * 2.4 and ((b - a).x > radius * 3 or (b - a).y > 1.0) and a.z < radius * 2:
@@ -166,7 +166,7 @@ for o in meshes():
 groups = [[] for _ in centers]
 for o in meshes():
     names = mat_names(o)
-    if names and names[0] in cfg["static_mats"]:
+    if names and (names[0] in cfg["static_mats"] or names[0] in cfg["under"]):
         continue
     a, b = bbox(o)
     size = b - a
@@ -198,13 +198,34 @@ def tri_count(o):
     return len(o.data.loop_triangles)
 
 
-total = sum(tri_count(o) for o in meshes())
-ratio = min(1.0, TARGET_TRIS / total)
+def weight(o):
+    """Cuánto detalle conserva cada pieza: aros y llantas más, la parte de abajo menos."""
+    if o.name.startswith("wheel_"):
+        return 1.8
+    names = mat_names(o)
+    if names and names[0] in cfg["under"]:
+        return 0.35
+    return 1.0
+
+
+counts = {o.name: tri_count(o) for o in meshes()}
+total = sum(counts.values())
+
+
+def kept(r):
+    return sum(n if n < 400 else n * min(1.0, r * weight(o)) for o in meshes() for n in [counts[o.name]])
+
+
+lo_r, hi_r = 0.0, 1.0
+for _ in range(30):   # buscar la proporción que deja ~TARGET_TRIS
+    mid = (lo_r + hi_r) / 2
+    lo_r, hi_r = (mid, hi_r) if kept(mid) < TARGET_TRIS else (lo_r, mid)
+ratio = hi_r
 for o in meshes():
-    n = tri_count(o)
+    n = counts[o.name]
     if n < 400:
         continue
-    r = min(1.0, ratio * (2.0 if o.name.startswith("wheel_") else 1.0))
+    r = min(1.0, ratio * weight(o))
     if r >= 0.98:
         continue
     mod = o.modifiers.new("Decimate", "DECIMATE")
@@ -252,14 +273,27 @@ def unify(names, new_name):
 paint = unify(cfg["paint"], "Paint")
 if paint:
     b = principled(paint)
-    inp = b.inputs["Base Color"]
-    for link in list(inp.links):
-        paint.node_tree.links.remove(link)
-    inp.default_value = (0.86, 0.87, 0.86, 1.0)          # blanco (Super White)
+    # Sin texturas de color/metal/rugosidad: la del 2021 era gris metalizado y dejaba el blanco "plomo"
+    for key in ("Base Color", "Metallic", "Roughness"):
+        for link in list(b.inputs[key].links):
+            paint.node_tree.links.remove(link)
+    b.inputs["Base Color"].default_value = (0.86, 0.87, 0.86, 1.0)          # blanco (Super White)
+    for key in ("Coat Weight", "Clearcoat"):
+        if key in b.inputs:
+            b.inputs[key].default_value = 1.0                                # barniz
     b.inputs["Metallic"].default_value = 0.0
     b.inputs["Roughness"].default_value = 0.22
 unify(cfg["head"], "Headlight")
 unify(cfg["tail"], "Taillight")
+
+# Sombras horneadas (occlusion): usan el segundo mapa UV, que se borra arriba; desalineadas oscurecen
+# la pintura ("blanco plomo"). Se quitan de todos los materiales.
+for m in bpy.data.materials:
+    if not m.use_nodes:
+        continue
+    for n in list(m.node_tree.nodes):
+        if n.type == "GROUP" and n.node_tree and "gltf" in n.node_tree.name.lower():
+            m.node_tree.nodes.remove(n)
 
 # Vidrios laterales opacos y oscuros (sin interior detrás)
 for n in cfg["opaque_glass"]:
