@@ -38,8 +38,9 @@ android {
         val signing = signingConfigs.findByName("hilux") ?: signingConfigs.getByName("debug")
         debug { signingConfig = signing }
         release {
-            // R8 desactivado por ahora: Filament usa JNI y reflexión; se activa cuando haya pruebas.
-            isMinifyEnabled = false
+            // R8: Compose corre bastante más rápido optimizado y el APK pesa menos.
+            // Filament (JNI) se conserva entero en proguard-rules.pro.
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signing
         }

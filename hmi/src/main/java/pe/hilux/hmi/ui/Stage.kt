@@ -19,6 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +45,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import pe.hilux.hmi.IntroSound
+import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
 import pe.hilux.hmi.scene.Scenery
@@ -83,46 +87,57 @@ fun VehicleStage(
     }
     val flash = remember { Animatable(0f) }
     val sceneryName = Scenery.nameFor(landscape)
+    remember { Sfx.load(context.applicationContext) }
+    val speedNow by rememberUpdatedState(state.speedKmh)
 
-    // Tormenta: relámpagos cada 5-14 s (a veces dobles)
+    // Tormenta: relámpagos cada 5-14 s (a veces dobles) y su trueno, que llega después según la distancia
     LaunchedEffect(ambience.kind) {
         while (ambience.kind == WeatherKind.STORM) {
             delay(Random.nextLong(5_000, 14_000))
-            repeat(if (Random.nextFloat() < 0.4f) 2 else 1) {
+            val near = Random.nextFloat() < 0.4f
+            launch {
+                delay(if (near) Random.nextLong(250, 700) else Random.nextLong(1_200, 3_000))
+                if (speedNow < 5f) Sfx.play(context, if (near) Sfx.THUNDER_NEAR else Sfx.THUNDER_FAR)   // manejando, sin truenos
+            }
+            repeat(if (near || Random.nextFloat() < 0.3f) 2 else 1) {
                 scene?.lightning()
-                flash.snapTo(1f)
+                flash.snapTo(if (near) 1f else 0.6f)
                 flash.animateTo(0f, tween(350))
             }
         }
     }
 
-    // Hacia dónde mira la cámara: el fondo solo se redibuja cuando cambia
+    // Hacia dónde mira la cámara (el fondo se redibuja solo si cambia) y cuándo hay un cuadro 3D nuevo
+    // (brillos y sombras se redibujan solo entonces; estacionado, la pantalla queda quieta y sin gasto).
     var camYaw by remember { mutableFloatStateOf(0f) }
     var camPitch by remember { mutableFloatStateOf(HiluxScene.HOME_PITCH) }
+    val frame = remember { mutableIntStateOf(0) }
     LaunchedEffect(scene) {
         val s = scene ?: return@LaunchedEffect
         while (true) {
             withFrameNanos { }
-            if (abs(s.cameraYaw - camYaw) > 0.0003f) camYaw = s.cameraYaw
-            if (abs(s.cameraPitch - camPitch) > 0.0003f) camPitch = s.cameraPitch
+            if (s.frameVersion != frame.intValue) {
+                frame.intValue = s.frameVersion
+                if (abs(s.cameraYaw - camYaw) > 0.0003f) camYaw = s.cameraYaw
+                if (abs(s.cameraPitch - camPitch) > 0.0003f) camPitch = s.cameraPitch
+            }
         }
     }
+    val clock = { frame.intValue }
 
     Box(modifier) {
         PhotoBackdrop(sceneryName, ambience, { camYaw }, { camPitch }, Modifier.fillMaxSize())
 
         // Sombras en el piso (debajo del 3D): contacto bajo la camioneta + sombra del sol
-        val clock = rememberClock()
-        val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
-        val shadowPath = remember { android.graphics.Path() }
+        val shadows = remember { SoftShadows() }
         Canvas(Modifier.fillMaxSize()) {
             clock()
             val s = scene ?: return@Canvas
             if (!s.shadowsReady) return@Canvas
             val night = ambience.night
-            drawSoftPolygon(s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f, shadowPaint, shadowPath)
-            drawSoftPolygon(s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f, shadowPaint, shadowPath)
-            drawSoftPolygon(s.footprint, 4, 0.5f, size.minDimension * 0.008f, shadowPaint, shadowPath, shrink = 0.9f)
+            shadows.draw(this, s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f)
+            shadows.draw(this, s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f)
+            shadows.draw(this, s.footprint, 4, 0.5f, size.minDimension * 0.008f, shrink = 0.9f)
         }
 
         // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
@@ -159,6 +174,7 @@ fun VehicleStage(
                             val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL)
                             s.enableTouchOrbit()
                             s.onIntroStart = { IntroSound.play(ctx) }
+                            s.onSound = { Sfx.play(ctx, it) }
                             holder[0] = s
                             scene = s
                         }
@@ -258,23 +274,30 @@ fun VehicleStage(
     }
 }
 
-/** Polígono negro difuminado (sombra suave), con blur nativo (acelerado por hardware desde Android 9). */
-private fun DrawScope.drawSoftPolygon(
-    pts: FloatArray, n: Int, alpha: Float, blur: Float,
-    paint: android.graphics.Paint, path: android.graphics.Path, shrink: Float = 1f,
-) {
-    if (n < 3 || alpha < 0.01f) return
-    var cx = 0f; var cy = 0f
-    for (i in 0 until n) { cx += pts[i * 2]; cy += pts[i * 2 + 1] }
-    cx /= n; cy /= n
-    path.reset()
-    for (i in 0 until n) {
-        val x = cx + (pts[i * 2] - cx) * shrink
-        val y = cy + (pts[i * 2 + 1] - cy) * shrink
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+/**
+ * Polígonos negros difuminados (sombras suaves) con blur nativo (acelerado por hardware desde Android 9).
+ * Los filtros de blur se guardan por radio: crear uno por cuadro llenaba la memoria de objetos.
+ */
+private class SoftShadows {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val path = android.graphics.Path()
+    private val filters = HashMap<Int, BlurMaskFilter>()
+
+    fun draw(scope: DrawScope, pts: FloatArray, n: Int, alpha: Float, blur: Float, shrink: Float = 1f) {
+        if (n < 3 || alpha < 0.01f) return
+        var cx = 0f; var cy = 0f
+        for (i in 0 until n) { cx += pts[i * 2]; cy += pts[i * 2 + 1] }
+        cx /= n; cy /= n
+        path.reset()
+        for (i in 0 until n) {
+            val x = cx + (pts[i * 2] - cx) * shrink
+            val y = cy + (pts[i * 2 + 1] - cy) * shrink
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        paint.color = Color.Black.copy(alpha = alpha.coerceIn(0f, 1f)).toArgb()
+        val r = blur.toInt()
+        paint.maskFilter = if (r > 0) filters.getOrPut(r) { BlurMaskFilter(r.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
+        scope.drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
     }
-    path.close()
-    paint.color = Color.Black.copy(alpha = alpha.coerceIn(0f, 1f)).toArgb()
-    paint.maskFilter = if (blur > 0.5f) BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL) else null
-    drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
 }

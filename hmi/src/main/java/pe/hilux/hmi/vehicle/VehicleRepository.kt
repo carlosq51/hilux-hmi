@@ -1,12 +1,10 @@
 package pe.hilux.hmi.vehicle
 
 import android.content.Context
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onStart
-import kotlin.math.sin
 
 /**
  * Junta todas las fuentes en un solo [VehicleState].
@@ -17,10 +15,9 @@ import kotlin.math.sin
 class VehicleRepository(context: Context, phoneHost: String? = null) {
     private val gps = GpsSource(context).readings.onStart { emit(GpsReading()) }
     private val phone = PhoneLink(context, phoneHost).readings.onStart { emit(PhoneReading()) }
-    private val ticker = flow { var t = 0L; while (true) { emit(t++); delay(100) } }
-
-    val state: Flow<VehicleState> = combine(gps, phone, ticker) { g, p, tick ->
-        val t = tick / 10.0
+    // Sin reloj propio: el estado cambia solo cuando llega un dato (GPS o celular). Antes un "temblor" simulado
+    // de RPM y temperatura obligaba a redibujar la pantalla todo el tiempo, aun estacionado.
+    val state: Flow<VehicleState> = combine(gps, phone) { g, p ->
         val speed = if (g.fix) g.speedKmh else 0f
         VehicleState(
             speedKmh = speed,
@@ -33,12 +30,12 @@ class VehicleRepository(context: Context, phoneHost: String? = null) {
             rollDeg = p.rollDeg,
             tiltOrigin = if (p.connected) DataOrigin.PHONE else DataOrigin.NONE,
             phoneConnected = p.connected,
-            rpm = simulatedRpm(speed) + (40 * sin(t * 3)).toFloat(),
+            rpm = simulatedRpm(speed),
             fuelPercent = 68f,
-            coolantC = 88f + (sin(t / 20)).toFloat(),
+            coolantC = 88f,
             engineOrigin = DataOrigin.SIM,
         )
-    }
+    }.distinctUntilChanged()
 
     /** RPM aproximada con cambios ficticios (solo para que el tablero se vea vivo). */
     private fun simulatedRpm(speedKmh: Float): Float {

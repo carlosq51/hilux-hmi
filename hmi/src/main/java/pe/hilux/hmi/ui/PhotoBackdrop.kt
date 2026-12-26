@@ -50,7 +50,13 @@ fun PhotoBackdrop(
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val info = Scenery.load(context, name) ?: return@runCatching null
-                val bmp = context.assets.open(info.image).use { BitmapFactory.decodeStream(it) } ?: return@runCatching null
+                // Bitmap de hardware: la foto (5120 px, ~22 MB) vive solo en la memoria gráfica, sin una segunda copia en Java.
+                val opts = BitmapFactory.Options().apply {
+                    if (android.os.Build.VERSION.SDK_INT >= 26) inPreferredConfig = android.graphics.Bitmap.Config.HARDWARE
+                }
+                val bmp = context.assets.open(info.image).use { BitmapFactory.decodeStream(it, null, opts) }
+                    ?: context.assets.open(info.image).use { BitmapFactory.decodeStream(it) }
+                    ?: return@runCatching null
                 LoadedScenery(info, bmp.asImageBitmap())
             }.getOrNull()
         } ?: value

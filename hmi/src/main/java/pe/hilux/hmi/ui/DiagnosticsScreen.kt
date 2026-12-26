@@ -65,7 +65,7 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
             ActionButton("Abrir opciones de desarrollador") { openDeveloperOptions(context) }
             ActionButton("Ajustes del sistema") { context.tryStart(Intent(Settings.ACTION_SETTINGS)) }
             var sound by remember { mutableStateOf(pe.hilux.hmi.IntroSound.isEnabled(context)) }
-            ActionButton(if (sound) "Sonido de entrada: SÍ" else "Sonido de entrada: NO") {
+            ActionButton(if (sound) "Sonidos: SÍ" else "Sonidos: NO") {
                 sound = !sound
                 pe.hilux.hmi.IntroSound.setEnabled(context, sound)
                 if (sound) pe.hilux.hmi.IntroSound.play(context)
@@ -74,7 +74,7 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
         // Créditos de los modelos 3D (requisito de la licencia CC BY 4.0)
         Text(
             "Modelos 3D (CC BY 4.0): \"Toyota Hilux Revo Prerunner 2021\" por Asadawut.Kaewma · " +
-                "\"TOYOTA HILUX 2026\" por GARAGISTA (Sketchfab). Sonido de motor: Joseph Sardin, BigSoundBank (CC0). Paisajes: HDRIs de Poly Haven (CC0) por Dario Barresi, Greg Zaal, Dimitrios Savva, Alexander Scholten, Adrian Kubasa y Jarod Guest. Clima: Open-Meteo.",
+                "\"TOYOTA HILUX 2026\" por GARAGISTA (Sketchfab). Sonidos de motor: Joseph Sardin, BigSoundBank (CC0). Paisajes: HDRIs de Poly Haven (CC0) por Dario Barresi, Greg Zaal, Dimitrios Savva, Alexander Scholten, Adrian Kubasa y Jarod Guest. Clima: Open-Meteo.",
             color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp),
         )
         SelectionContainer {

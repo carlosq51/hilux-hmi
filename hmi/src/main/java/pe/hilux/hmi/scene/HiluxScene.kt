@@ -10,17 +10,20 @@ import android.view.TextureView
 import com.google.android.filament.Engine
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Renderer
 import com.google.android.filament.Texture
 import com.google.android.filament.View
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.google.android.filament.utils.Utils
+import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.vehicle.Ambience
 import pe.hilux.hmi.vehicle.WeatherKind
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -59,6 +62,12 @@ class HiluxScene(
 
     /** Se llama (en el hilo principal) cuando empieza la animación de entrada: ahí suena la intro. */
     var onIntroStart: (() -> Unit)? = null
+    /** Efecto de sonido de un movimiento (en el hilo principal): acelerón, saludo, faros. */
+    var onSound: ((Sfx) -> Unit)? = null
+
+    /** Sube cada vez que se dibuja un cuadro nuevo: la interfaz redibuja brillos y sombras solo entonces. */
+    @Volatile var frameVersion = 0
+        private set
 
     /**
      * Posición en pantalla (px de la vista) de las luces, para dibujar brillos y haces encima/debajo del 3D.
@@ -143,7 +152,7 @@ class HiluxScene(
         textureView.isOpaque = false
         viewer.cameraFocalLength = FOCAL_MM
         viewer.view.blendMode = View.BlendMode.TRANSLUCENT
-        viewer.view.antiAliasing = View.AntiAliasing.FXAA
+        tuneForRadio()
         viewer.renderer.clearOptions = viewer.renderer.clearOptions.apply {
             clear = true
             clearColor = floatArrayOf(0f, 0f, 0f, 0f)
@@ -175,6 +184,7 @@ class HiluxScene(
         if (running) return
         running = true
         lastNanos = 0L
+        lastSig.fill(Float.NaN)                // al volver, dibuja aunque nada se haya movido
         choreographer.postFrameCallback(this)
     }
 
@@ -195,11 +205,14 @@ class HiluxScene(
 
     override fun doFrame(frameTimeNanos: Long) {
         choreographer.postFrameCallback(this)
+        // Máximo 30 cuadros por segundo: el Mali-G31 los sostiene parejos (mejor que 60 a saltos) y gasta la mitad.
+        if (lastNanos != 0L && startNanos != 0L && frameTimeNanos - lastNanos < MIN_FRAME_NANOS) return
         if (startNanos == 0L) {
             startNanos = frameTimeNanos
             endShowcase()
             trick = null; requestedTrick = null
             nextTrickAt = INTRO_SECONDS + 40f       // la primera vuelta llega pronto, luego cada pocos minutos
+            lastLightsOn = lightsOn                 // al arrancar de noche no suena el relé (suena la intro)
             onIntroStart?.invoke()
         }
         if (lastNanos == 0L) lastNanos = frameTimeNanos
@@ -212,8 +225,69 @@ class HiluxScene(
         updateWheels(dt)
         updateAmbience(dt)
         updateLights(dt)
-        viewer.render(frameTimeNanos)
-        updateScreenData()
+        if (t > INTRO_SECONDS && lightsOn != lastLightsOn) {
+            if (lightsOn) onSound?.invoke(Sfx.LIGHTS)
+            lastLightsOn = lightsOn
+        }
+        // Sin cambios (estacionado, sin tocar, clima estable) no se dibuja: la vista conserva el último cuadro.
+        if (changedSinceLastFrame()) idleFrames = 0 else idleFrames++
+        if (idleFrames < SETTLE_FRAMES) {
+            viewer.render(frameTimeNanos)
+            updateScreenData()
+            frameVersion++
+        }
+    }
+
+    // ---------------- Rendimiento (radio RK3326 / Mali-G31, 2 GB) ----------------
+
+    private var lastLightsOn = false
+    private var idleFrames = 0
+    private val sig = FloatArray(40)
+    private val lastSig = FloatArray(40) { Float.NaN }
+    private val eye = FloatArray(3)
+    private val look = FloatArray(3)
+    private val up = FloatArray(3)
+
+    /**
+     * Ajustes para una GPU de gama baja. ModelViewer viene configurado para celulares potentes (bloom, SSAO, FXAA y MSAA
+     * a la vez). Bloom sobra (el brillo de los faros se dibuja en la interfaz), el SSAO casi no se nota sin piso 3D y el
+     * FXAA es otra pasada completa: queda solo MSAA 4x, casi gratis en GPUs por mosaicos como Mali.
+     */
+    private fun tuneForRadio() {
+        val v = viewer.view
+        v.antiAliasing = View.AntiAliasing.NONE
+        v.multiSampleAntiAliasingOptions = v.multiSampleAntiAliasingOptions.apply { enabled = true; sampleCount = 4 }
+        v.bloomOptions = v.bloomOptions.apply { enabled = false }
+        v.ambientOcclusionOptions = v.ambientOcclusionOptions.apply { enabled = false }
+        v.renderQuality = v.renderQuality.apply { hdrColorBuffer = View.QualityLevel.LOW }
+        // Resolución dinámica: si un cuadro tarda, baja la resolución interna (hasta 70 %) en vez de trabarse.
+        v.dynamicResolutionOptions = v.dynamicResolutionOptions.apply {
+            enabled = true; minScale = 0.7f; maxScale = 1f; quality = View.QualityLevel.LOW
+        }
+        viewer.renderer.setFrameRateOptions(Renderer.FrameRateOptions().apply { interval = 2f })   // apunta a 30 fps
+    }
+
+    /** true si algo de lo que se ve cambió desde el cuadro anterior (modelo, ruedas, cámara, luces, clima, tamaño). */
+    private fun changedSinceLastFrame(): Boolean {
+        var n = 0
+        for (v in root) sig[n++] = v
+        sig[n++] = ((wheelAngle + introRollDeg) % 360f) / 360f
+        sig[n++] = cur.sun / 110_000f; sig[n++] = cur.ibl / 30_000f; sig[n++] = cur.roughness; sig[n++] = cur.lamps
+        for (c in cur.sunColor) sig[n++] = c
+        sig[n++] = headLevel; sig[n++] = beamLevel; sig[n++] = flash; sig[n++] = iblScale
+        manipulator.getLookAt(eye, look, up)
+        for (i in 0..2) { sig[n++] = eye[i]; sig[n++] = look[i] }
+        sig[n++] = textureView.width.toFloat(); sig[n++] = textureView.height.toFloat()
+        sig[n++] = if (uiHelper.isReadyToRender) 1f else 0f
+        sig[n++] = viewer.progress                                   // texturas que aún se cargan
+        sig[n++] = (loadedScenery?.hashCode() ?: 0).toFloat()
+        var changed = false
+        for (i in 0 until n) {
+            val a = sig[i]; val b = lastSig[i]
+            if (b.isNaN() || abs(a - b) > 1e-4f * max(1f, abs(a))) { changed = true; break }
+        }
+        if (changed) sig.copyInto(lastSig, 0, 0, n)
+        return changed
     }
 
     // ---------------- Modelo ----------------
@@ -355,8 +429,9 @@ class HiluxScene(
         updateTrick(t, dt, u >= 1f)
 
         val k = 1f - exp(-dt * 6f)  // suavizado
-        smoothPitch += (pitchDeg.coerceIn(-35f, 35f) - smoothPitch) * k
-        smoothRoll += (rollDeg.coerceIn(-35f, 35f) - smoothRoll) * k
+        // inclinación en pasos de 0.5°: el temblor del sensor del celular no obliga a redibujar sin parar
+        smoothPitch += (quantize(pitchDeg.coerceIn(-35f, 35f)) - smoothPitch) * k
+        smoothRoll += (quantize(rollDeg.coerceIn(-35f, 35f)) - smoothRoll) * k
 
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, px, 0f, pz)                // posición en el camino de entrada
@@ -393,6 +468,7 @@ class HiluxScene(
                 // de noche, a veces saluda con las luces; si no, la cámara da una vuelta lenta
                 trick = req ?: if (lightsOn && Random.nextFloat() < 0.35f) Trick.SALUTE else Trick.SHOWCASE
                 requestedTrick = null; trickT = 0f; showcaseStarted = false
+                onSound?.invoke(if (trick == Trick.SALUTE) Sfx.SALUTE else Sfx.REV)
             } else return
         }
         val tr = trick ?: return
@@ -433,6 +509,7 @@ class HiluxScene(
     }
 
     private fun easeInOutSine(x: Float) = (1f - cos(PI.toFloat() * x)) / 2f
+    private fun quantize(deg: Float) = Math.round(deg * 2f) / 2f
 
     // ---------------- Datos en pantalla: luces, sombras, cámara ----------------
 
@@ -748,5 +825,9 @@ class HiluxScene(
         private const val P1Z = 0f
         private const val BRAKE_DIP = 1.6f          // grados que se hunde la nariz al frenar
         private const val WHEEL_DIAMETER = 0.77f    // 265/65R17 ≈ 0.77 m
+
+        // Rendimiento
+        private const val MIN_FRAME_NANOS = 25_000_000L   // a 60 Hz: uno de cada dos cuadros (30 fps)
+        private const val SETTLE_FRAMES = 3               // cuadros extra tras el último cambio (Filament va 1-2 atrasado)
     }
 }

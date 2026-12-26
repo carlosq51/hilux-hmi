@@ -61,7 +61,7 @@ class GpsSource(private val context: Context) {
         }
 
         lm.registerGnssStatusCallback(gnss, android.os.Handler(Looper.getMainLooper()))
-        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, listener, Looper.getMainLooper())
+        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
         lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
             last = last.copy(altitudeM = it.altitude.toFloat(), headingDeg = it.bearing)
             trySend(last)
