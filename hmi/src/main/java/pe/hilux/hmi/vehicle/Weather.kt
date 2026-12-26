@@ -42,7 +42,8 @@ enum class WeatherMode(val label: String, val kind: WeatherKind?, val forceNight
     fun next() = entries[(ordinal + 1) % entries.size]
 }
 
-data class WeatherReport(val ambience: Ambience, val temperatureC: Float)
+/** [landscape] sale de la ubicación y la altitud del punto (null si Open-Meteo no la dio). */
+data class WeatherReport(val ambience: Ambience, val temperatureC: Float, val landscape: Landscape? = null)
 
 /**
  * Clima real con Open-Meteo (gratis, sin cuenta), usando la posición del GPS/red.
@@ -70,7 +71,9 @@ class WeatherSource(private val context: Context) {
                 loc.latitude, loc.longitude,
             )
             val conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 8000 }
-            val current = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("current")
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            val current = json.getJSONObject("current")
+            val elevation = json.optDouble("elevation", Double.NaN)
             var kind = kindFromWmo(current.getInt("weather_code"))
             // La garúa suele venir como "nublado": si el modelo marca precipitación, es lluvia.
             val wet = current.optDouble("precipitation", 0.0) + current.optDouble("rain", 0.0) + current.optDouble("showers", 0.0)
@@ -78,6 +81,7 @@ class WeatherSource(private val context: Context) {
             WeatherReport(
                 Ambience(kind, current.optInt("is_day", 1) == 0),
                 current.optDouble("temperature_2m", Double.NaN).toFloat(),
+                if (elevation.isNaN()) null else Terrain.classify(loc.latitude, loc.longitude, elevation),
             )
         } catch (_: Exception) {
             null

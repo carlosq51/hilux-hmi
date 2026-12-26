@@ -31,6 +31,7 @@ Copy-Item app\build\outputs\apk\release\app-release.apk dist\hilux-hmi.apk -Forc
 Copy-Item phone\build\outputs\apk\release\phone-release.apk dist\hilux-link.apk -Force
 
 # 3. Commit + etiqueta + push
+$ErrorActionPreference = 'Continue'   # git escribe avisos (p. ej. LF/CRLF) en stderr: no son errores
 & $git add -A
 & $git commit -m "Versión $Version" | Out-Null
 & $git tag "v$Version"

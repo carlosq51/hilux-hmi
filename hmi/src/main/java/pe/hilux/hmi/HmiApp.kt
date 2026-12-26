@@ -27,6 +27,8 @@ import pe.hilux.hmi.ui.WeatherUi
 import pe.hilux.hmi.ui.WelcomeAnimation
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.Landscape
+import pe.hilux.hmi.vehicle.LandscapeMode
 import pe.hilux.hmi.vehicle.VehicleState
 import pe.hilux.hmi.vehicle.WeatherKind
 import pe.hilux.hmi.vehicle.WeatherMode
@@ -57,10 +59,30 @@ fun HmiApp(
     val night = weatherMode.forceNight || (report?.ambience?.night ?: WeatherSource.nightByClock())
     val kind = weatherMode.kind ?: report?.ambience?.kind ?: WeatherKind.CLEAR
     val ambience = Ambience(kind, night)
-    val weatherUi = WeatherUi(ambience, weatherMode, report?.temperatureC, hasReport = report != null) {
-        weatherMode = weatherMode.next()
-        prefs.edit().putString("weatherMode", weatherMode.name).apply()
+    // Paisaje: el elegido, o el del lugar (se recuerda el último para no arrancar sin fondo).
+    var landscapeMode by remember {
+        mutableStateOf(runCatching { LandscapeMode.valueOf(prefs.getString("landscapeMode", "AUTO")!!) }.getOrDefault(LandscapeMode.AUTO))
     }
+    var lastLandscape by remember {
+        mutableStateOf(runCatching { Landscape.valueOf(prefs.getString("lastLandscape", "")!!) }.getOrNull())
+    }
+    LaunchedEffect(report?.landscape) {
+        report?.landscape?.let { lastLandscape = it; prefs.edit().putString("lastLandscape", it.name).apply() }
+    }
+    val landscape = landscapeMode.forced ?: report?.landscape ?: lastLandscape
+    val weatherUi = WeatherUi(
+        ambience, weatherMode, report?.temperatureC, hasReport = report != null,
+        onCycle = {
+            weatherMode = weatherMode.next()
+            prefs.edit().putString("weatherMode", weatherMode.name).apply()
+        },
+        landscape = landscape,
+        landscapeMode = landscapeMode,
+        onCycleLandscape = {
+            landscapeMode = landscapeMode.next()
+            prefs.edit().putString("landscapeMode", landscapeMode.name).apply()
+        },
+    )
     var showWelcome by rememberSaveable { mutableStateOf(true) }
     var showDrawer by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }

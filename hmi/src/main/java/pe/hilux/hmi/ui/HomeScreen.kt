@@ -39,6 +39,9 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.Landscape
+import pe.hilux.hmi.vehicle.LandscapeMode
+import androidx.compose.material.icons.rounded.Landscape
 import pe.hilux.hmi.vehicle.WeatherKind
 import pe.hilux.hmi.vehicle.WeatherMode
 import androidx.compose.material3.Icon
@@ -84,6 +87,7 @@ fun HomeScreen(
     ) {
         // Cielo según el clima + viñeta inferior
         WeatherBackdrop(weather.ambience, Modifier.fillMaxSize())
+        LandscapeBackdrop(weather.landscape, weather.ambience, Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = size.height * 0.7f))
         }
@@ -127,6 +131,8 @@ private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> 
             Text("SRV 4×4", color = Hmi.Accent, fontSize = 11.sp, letterSpacing = 2.sp)
             Spacer(Modifier.width(20.dp))
             WeatherChip(weather)
+            Spacer(Modifier.width(8.dp))
+            LandscapeChip(weather)
         }
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(now), color = Hmi.Text, fontSize = 24.sp, fontWeight = FontWeight.Light)
@@ -157,6 +163,9 @@ class WeatherUi(
     val temperatureC: Float?,
     val hasReport: Boolean,
     val onCycle: () -> Unit,
+    val landscape: Landscape? = null,
+    val landscapeMode: LandscapeMode = LandscapeMode.AUTO,
+    val onCycleLandscape: () -> Unit = {},
 )
 
 private fun kindLabel(k: WeatherKind) = when (k) {
@@ -192,6 +201,22 @@ private fun WeatherChip(w: WeatherUi) {
         } else w.mode.label
         Text(label.uppercase(), color = if (w.mode == WeatherMode.AUTO) Hmi.TextDim else Hmi.AccentCool,
             fontSize = 10.sp, letterSpacing = 1.5.sp)
+    }
+}
+
+/** Chip del paisaje: tocar = siguiente (Auto, Costa, Valle andino, Puna, Selva, Campo). */
+@Composable
+private fun LandscapeChip(w: WeatherUi) {
+    val auto = w.landscapeMode == LandscapeMode.AUTO
+    val label = if (auto) "Auto · ${w.landscape?.label ?: "sin datos"}" else w.landscapeMode.label
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF)).clickable(onClick = w.onCycleLandscape)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Landscape, contentDescription = null, tint = Hmi.Text, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label.uppercase(), color = if (auto) Hmi.TextDim else Hmi.AccentCool, fontSize = 10.sp, letterSpacing = 1.5.sp)
     }
 }
 
