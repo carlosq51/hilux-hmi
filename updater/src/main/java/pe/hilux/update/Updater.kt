@@ -66,6 +66,10 @@ class Updater(
         }
     }
 
+    /** true si Android ya dio permiso para instalar (se concede una vez, la primera actualización manual). */
+    fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
     suspend fun downloadAndInstall(release: Release) {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             set(UpdateState.NeedsPermission)
@@ -123,7 +127,12 @@ class Updater(
     private fun install(apk: File) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            .apply { setAppPackageName(context.packageName) }
+            .apply {
+                setAppPackageName(context.packageName)
+                // Android 12+: una app que se actualiza a sí misma puede hacerlo sin diálogo.
+                // En Android 11 (el radio) el sistema siempre pide un toque de confirmación.
+                if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
         val sessionId = installer.createSession(params)
         installer.openSession(sessionId).use { session ->
             session.openWrite("base.apk", 0, apk.length()).use { out ->

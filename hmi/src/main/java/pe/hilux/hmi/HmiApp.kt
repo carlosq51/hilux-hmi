@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -87,12 +88,19 @@ fun HmiApp(
     var showDrawer by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }
 
-    // Revisa GitHub al arrancar (con margen para que el WiFi conecte) y luego cada 6 horas.
+    // Actualización automática: revisa GitHub al arrancar (con margen para que el WiFi conecte)
+    // y luego cada hora. Si hay versión nueva, la descarga e instala sola, pero solo con el auto
+    // detenido y si Android ya dio el permiso de instalar (para no abrir Ajustes manejando).
+    val speedNow by rememberUpdatedState(state.speedKmh)
     if (updater != null) LaunchedEffect(Unit) {
         delay(20_000)
         while (true) {
-            updater.check()
-            delay(6 * 60 * 60 * 1000L)
+            val result = updater.check()
+            if (result is UpdateState.Available && updater.canInstall()) {
+                while (speedNow >= 5f) delay(10_000)
+                updater.downloadAndInstall(result.release)
+            }
+            delay(60 * 60 * 1000L)
         }
     }
 
