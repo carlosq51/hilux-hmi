@@ -19,6 +19,8 @@ import pe.hilux.hmi.vehicle.WeatherKind
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -175,23 +177,47 @@ class HiluxScene(
 
     private val root = FloatArray(16)
 
-    /** Entrada animada (gira 140° y se asienta) + inclinación real del vehículo. */
+    /** Vueltas de rueda que suma la entrada (grados) y última posición, para rodar según lo recorrido. */
+    private var introRollDeg = 0f
+    private var lastPx = 0f
+    private var lastPz = 0f
+
+    /**
+     * Entrada tipo VW: la camioneta aparece lejos, al fondo de la escena (detrás del punto de llegada, vista
+     * desde la cámara), viene hacia la cámara por una curva, gira hasta quedar en 3/4, frena suave y, al
+     * detenerse, la nariz se hunde un poco y rebota (transferencia de peso). Luego, inclinación real.
+     *
+     * Camino: curva de Bézier en el piso (x, z) de P0 (lejos) a P1 (control) a P2 = (0, 0); al final la
+     * tangente apunta a +X, así que termina mirando hacia donde mira siempre.
+     */
     private fun updateRoot(t: Float, dt: Float) {
         val asset = viewer.asset ?: return
-        val intro = easeOutCubic(min(1f, t / 2.6f))
-        val yaw = (1f - intro) * 140f
-        val drop = (1f - intro) * 0.6f
+        val u = min(1f, t / INTRO_SECONDS)
+        val b = easeOutQuart(u)                                         // 0 → 1, frenado progresivo
+        val ib = 1f - b
+        val px = ib * ib * P0X + 2f * ib * b * P1X                      // P2 = (0, 0)
+        val pz = ib * ib * P0Z + 2f * ib * b * P1Z
+        val tx = 2f * ib * (P1X - P0X) + 2f * b * (0f - P1X)             // tangente = dirección de avance
+        val tz = 2f * ib * (P1Z - P0Z) + 2f * b * (0f - P1Z)
+        val yaw = Math.toDegrees(atan2(-tz, tx).toDouble()).toFloat()   // frente +X girado hacia la tangente
+        if (t == 0f || u <= 0f) { lastPx = px; lastPz = pz; introRollDeg = 0f }
+        introRollDeg += sqrt((px - lastPx) * (px - lastPx) + (pz - lastPz) * (pz - lastPz)) /
+            (PI.toFloat() * WHEEL_DIAMETER) * 360f
+        lastPx = px; lastPz = pz
+        val after = t - INTRO_SECONDS
+        val brakeDip = if (after < 0f) -BRAKE_DIP * smoothstep(0.55f, 1f, u)   // nariz abajo al frenar
+        else -BRAKE_DIP * exp(-after * 4f) * cos(after * 9f)                 // rebote amortiguado
 
         val k = 1f - exp(-dt * 6f)  // suavizado
         smoothPitch += (pitchDeg.coerceIn(-35f, 35f) - smoothPitch) * k
         smoothRoll += (rollDeg.coerceIn(-35f, 35f) - smoothRoll) * k
 
         Matrix.setIdentityM(root, 0)
-        Matrix.translateM(root, 0, 0f, drop, 0f)
+        Matrix.translateM(root, 0, px, 0f, pz)                // posición en el camino de entrada
         Matrix.translateM(root, 0, 0f, groundY, 0f)          // pivote en el suelo
-        Matrix.rotateM(root, 0, smoothPitch, 0f, 0f, 1f)      // nariz arriba = +Z
+        Matrix.rotateM(root, 0, yaw, 0f, 1f, 0f)              // rumbo en la curva (0 al llegar)
+        Matrix.rotateM(root, 0, smoothPitch + brakeDip, 0f, 0f, 1f)   // nariz arriba = +Z
         Matrix.rotateM(root, 0, smoothRoll, 1f, 0f, 0f)       // lado derecho abajo = +X
-        Matrix.rotateM(root, 0, yaw, 0f, 1f, 0f)
         Matrix.translateM(root, 0, 0f, -groundY, 0f)
         Matrix.translateM(root, 0, -center[0], -center[1], -center[2])
 
@@ -203,11 +229,12 @@ class HiluxScene(
 
     private fun updateWheels(dt: Float) {
         // rueda 265/65R17 ≈ 0.77 m de diámetro
-        val degPerSec = (speedKmh / 3.6f) / (PI.toFloat() * 0.77f) * 360f
+        val degPerSec = (speedKmh / 3.6f) / (PI.toFloat() * WHEEL_DIAMETER) * 360f
         wheelAngle = (wheelAngle + degPerSec * dt) % 360f
+        val angle = (wheelAngle + introRollDeg) % 360f
         val tm = engine.transformManager
         for ((inst, base) in wheels) {
-            Matrix.rotateM(wheelTmp, 0, base, 0, -wheelAngle, 0f, 0f, 1f)
+            Matrix.rotateM(wheelTmp, 0, base, 0, -angle, 0f, 0f, 1f)
             tm.setTransform(inst, wheelTmp)
         }
     }
@@ -332,7 +359,11 @@ class HiluxScene(
     }
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
-    private fun easeOutCubic(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
+    private fun easeOutQuart(t: Float): Float { val v = 1f - t; return 1f - v * v * v * v }
+    private fun smoothstep(a: Float, b: Float, x: Float): Float {
+        val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
 
     companion object {
         init { Utils.init() }
@@ -340,5 +371,16 @@ class HiluxScene(
         /** Modelos disponibles: año -> archivo en assets. */
         val MODELS = linkedMapOf("2021" to "models/hilux_2021.glb", "2026" to "models/hilux_2026.glb")
         const val DEFAULT_MODEL = "models/hilux_2021.glb"
+
+        // Entrada
+        private const val INTRO_SECONDS = 3.6f      // duración de la llegada
+        // Inicio: 22 m detrás del punto de llegada en la línea de la cámara (orbitHome 7.6, 6.9 en x, z).
+        private const val P0X = -16.3f
+        private const val P0Z = -14.8f
+        // Control de la curva: hace que llegue de frente a la cámara y luego gire a 3/4 (tangente final +X).
+        private const val P1X = -6.0f
+        private const val P1Z = 0f
+        private const val BRAKE_DIP = 1.6f          // grados que se hunde la nariz al frenar
+        private const val WHEEL_DIAMETER = 0.77f    // 265/65R17 ≈ 0.77 m
     }
 }
