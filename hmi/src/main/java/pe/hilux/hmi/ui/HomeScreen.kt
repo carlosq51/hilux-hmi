@@ -155,8 +155,14 @@ class WeatherUi(
     val ambience: Ambience,
     val mode: WeatherMode,
     val temperatureC: Float?,
+    val hasReport: Boolean,
     val onCycle: () -> Unit,
 )
+
+private fun kindLabel(k: WeatherKind) = when (k) {
+    WeatherKind.CLEAR -> "Despejado"; WeatherKind.CLOUDY -> "Nublado"; WeatherKind.RAIN -> "Lluvia"
+    WeatherKind.STORM -> "Tormenta"; WeatherKind.SNOW -> "Nieve"
+}
 
 /** Chip del clima: ícono + temperatura + modo. Tocar = siguiente modo (Auto, Sol, Nublado, …). */
 @Composable
@@ -180,7 +186,11 @@ private fun WeatherChip(w: WeatherUi) {
             Text("${w.temperatureC.roundToInt()}°", color = Hmi.Text, fontSize = 13.sp)
             Spacer(Modifier.width(6.dp))
         }
-        Text(w.mode.label.uppercase(), color = if (w.mode == WeatherMode.AUTO) Hmi.TextDim else Hmi.AccentCool,
+        // En Auto se dice qué clima real se está mostrando (o que aún no hay datos).
+        val label = if (w.mode == WeatherMode.AUTO) {
+            if (w.hasReport) "Auto · ${kindLabel(w.ambience.kind)}" else "Auto · sin datos"
+        } else w.mode.label
+        Text(label.uppercase(), color = if (w.mode == WeatherMode.AUTO) Hmi.TextDim else Hmi.AccentCool,
             fontSize = 10.sp, letterSpacing = 1.5.sp)
     }
 }

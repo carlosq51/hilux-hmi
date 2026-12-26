@@ -54,7 +54,7 @@ GLASS = material("Glass", (0.012, 0.016, 0.02), rough=0.04, metal=0.3)    # vidr
 TRIM = material("Trim", (0.02, 0.02, 0.022), rough=0.45)                  # negro piano / plásticos
 CHROME = material("Chrome", (0.85, 0.86, 0.88), rough=0.08, metal=1.0)
 TIRE = material("Tire", (0.02, 0.02, 0.022), rough=0.9)
-RIM = material("Rim", (0.22, 0.23, 0.25), rough=0.32, metal=1.0)           # aros gris oscuro
+RIM = material("Rim", (0.70, 0.72, 0.75), rough=0.24, metal=1.0)           # aros plateados (aleación SRV)
 HEAD = material("Headlight", (0.85, 0.9, 1.0), rough=0.05, emission=(0.85, 0.92, 1.0))
 TAIL = material("Taillight", (0.30, 0.0, 0.0), rough=0.1, emission=(1.0, 0.04, 0.02))
 MATS = [PAINT, GLASS, TRIM, CHROME, TIRE, RIM, HEAD, TAIL]
@@ -250,7 +250,7 @@ def greenhouse_mat(c):
         return I_PAINT                       # pilar C
     if -0.02 < x < 0.10 and side:
         return I_TRIM                        # pilar B negro
-    if x > 0.50 and side and z > zt - 0.10:
+    if x > 0.50 and abs(y) > 0.62 and z > zt - 0.08:
         return I_PAINT                       # pilar A: franja diagonal junto al parabrisas
     if z < BELT + 0.035:
         return I_TRIM                        # moldura inferior de ventanas
@@ -323,18 +323,27 @@ for k, z in enumerate((0.72, 0.80, 0.88, 0.96, 1.03)):
 box("GrilleBar", FX + 0.05, FX + 0.062, -0.55, 0.55, 0.995, 1.03, CHROME, bevel=0.005)
 
 
-# Faros afilados que suben hacia el guardafango (carcasa negra + LED emisivo)
+# Faros: carcasa negra delgada que nace en la esquina de la parrilla y se estira sobre el guardafango,
+# reflector cromado adentro, tira LED arriba y dos proyectores.
 def headlight(sign, suffix):
     s = sign
-    housing = [(FRONT + 0.01, s * 0.66, 1.125), (FRONT - 0.02, s * 0.80, 1.17), (FRONT - 0.17, s * 0.885, 1.19),
-               (FRONT - 0.20, s * 0.89, 1.12), (FRONT - 0.05, s * 0.84, 1.05), (FRONT + 0.01, s * 0.70, 1.035)]
+    housing = [(FRONT + 0.012, s * 0.62, 1.122), (FRONT - 0.01, s * 0.78, 1.178), (FRONT - 0.16, s * 0.878, 1.205),
+               (FRONT - 0.30, s * 0.897, 1.198), (FRONT - 0.28, s * 0.902, 1.15), (FRONT - 0.10, s * 0.865, 1.065),
+               (FRONT + 0.012, s * 0.70, 1.03)]
     prism("HeadHousing" + suffix, housing, (0.03, 0, 0), TRIM)
-    led = [(FRONT + 0.042, s * 0.70, 1.105), (FRONT + 0.012, s * 0.80, 1.14), (FRONT - 0.13, s * 0.87, 1.165),
-           (FRONT - 0.13, s * 0.87, 1.15), (FRONT + 0.012, s * 0.80, 1.122), (FRONT + 0.042, s * 0.70, 1.09)]
-    prism("HeadLED" + suffix, led, (0.006, 0, 0), HEAD)
-    prism("HeadProjector" + suffix, [(FRONT + 0.04, s * 0.74, 1.075), (FRONT + 0.04, s * 0.80, 1.075),
-                                     (FRONT + 0.02, s * 0.80, 1.115), (FRONT + 0.04, s * 0.74, 1.115)],
-          (0.006, 0, 0), HEAD)
+    reflector = [(FRONT + 0.034, s * 0.645, 1.11), (FRONT + 0.012, s * 0.78, 1.162), (FRONT - 0.15, s * 0.873, 1.19),
+                 (FRONT - 0.255, s * 0.893, 1.185), (FRONT - 0.10, s * 0.858, 1.08), (FRONT + 0.034, s * 0.705, 1.045)]
+    prism("HeadReflector" + suffix, reflector, (0.008, 0, 0), CHROME)
+    led = [(FRONT + 0.046, s * 0.65, 1.108), (FRONT + 0.024, s * 0.78, 1.158), (FRONT - 0.14, s * 0.872, 1.185),
+           (FRONT - 0.14, s * 0.874, 1.172), (FRONT + 0.024, s * 0.785, 1.143), (FRONT + 0.046, s * 0.655, 1.096)]
+    prism("HeadLED" + suffix, led, (0.004, 0, 0), HEAD)
+    for k, yc in enumerate((0.70, 0.775)):
+        bm = bmesh.new()
+        res = bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=0.026, radius2=0.022, depth=0.012)
+        for v in res["verts"]:
+            x, y, z = v.co
+            v.co = (FRONT + 0.046 - 0.012 * k + z, s * yc + x, 1.088 + 0.006 * k + y)
+        finish(f"HeadProjector{k}" + suffix, bm, [HEAD], smooth=True)
     # nieblineros verticales en las esquinas de la defensa
     prism("FogInsert" + suffix, [(FRONT + 0.012, s * 0.66, 0.63), (FRONT + 0.012, s * 0.73, 0.63),
                                  (FRONT + 0.005, s * 0.78, 0.92), (FRONT + 0.012, s * 0.73, 0.92)], (0.025, 0, 0), TRIM)
@@ -417,15 +426,21 @@ def wheel(name, x, side):
     parts.append(finish(name + "_hub", bm, [RIM]))
     # 6 rayos dobles (como el aro de 18" de la SRV), en relieve desde el cubo hasta el labio
     for k in range(6):
-        for off in (-0.11, 0.11):
+        for off in (-0.10, 0.10):
             a = math.radians(k * 60) + off
             pts = []
-            for r, half, yy in ((0.08, 0.035, 0.095), (0.228, 0.022, 0.108)):
+            for r, half, yy in ((0.08, 0.02, 0.095), (0.228, 0.015, 0.108)):
                 for sgn_t in (1, -1):
                     ang = a + sgn_t * half / r
                     pts.append((r * math.cos(ang), sg * yy, r * math.sin(ang)))
             pts = [pts[0], pts[2], pts[3], pts[1]]
             parts.append(prism(f"{name}_spoke{k}{off}", pts, (0, -sg * 0.05, 0), RIM, smooth=False))
+    # disco de freno y caliper detrás de los rayos
+    bm = bmesh.new()
+    lathe(bm, [(0.09, 0.02), (0.175, 0.02), (0.175, 0.045), (0.09, 0.045)], 32, y_sign=sg)
+    parts.append(finish(name + "_disc", bm, [TRIM]))   # acero oscuro: deja ver los rayos
+    cal = box(name + "_caliper", -0.06, 0.06, *sorted((sg * 0.008, sg * 0.05)), 0.13, 0.19, TRIM, bevel=0.01)
+    parts.append(cal)
     bm = bmesh.new()
     lathe(bm, [(0.0, 0.106), (0.045, 0.104), (0.05, 0.097)], 24, y_sign=sg)
     parts.append(finish(name + "_cap", bm, [CHROME]))

@@ -92,6 +92,7 @@ fun WeatherBackdrop(ambience: Ambience, modifier: Modifier = Modifier) {
 
 private fun DrawScope.drawClouds(t: Float, amount: Float, a: Ambience) {
     val tint = when {
+        a.night && (a.kind == WeatherKind.RAIN || a.kind == WeatherKind.STORM) -> Color(0xFF2A3548) // nubes de lluvia visibles de noche
         a.night -> Color(0xFF1A2233)
         a.kind == WeatherKind.STORM || a.kind == WeatherKind.RAIN -> Color(0xFF2E3846)
         else -> Color(0xFF5C6876)

@@ -53,10 +53,11 @@ fun HmiApp(
     var weatherMode by remember {
         mutableStateOf(runCatching { WeatherMode.valueOf(prefs.getString("weatherMode", "AUTO")!!) }.getOrDefault(WeatherMode.AUTO))
     }
-    val ambience = weatherMode.ambience
-        ?: report?.ambience
-        ?: Ambience(WeatherKind.CLEAR, WeatherSource.nightByClock())
-    val weatherUi = WeatherUi(ambience, weatherMode, report?.temperatureC) {
+    // Día/noche: el real del reporte (o la hora); el tipo de clima: el elegido o el real.
+    val night = weatherMode.forceNight || (report?.ambience?.night ?: WeatherSource.nightByClock())
+    val kind = weatherMode.kind ?: report?.ambience?.kind ?: WeatherKind.CLEAR
+    val ambience = Ambience(kind, night)
+    val weatherUi = WeatherUi(ambience, weatherMode, report?.temperatureC, hasReport = report != null) {
         weatherMode = weatherMode.next()
         prefs.edit().putString("weatherMode", weatherMode.name).apply()
     }
