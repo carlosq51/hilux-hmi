@@ -1,7 +1,10 @@
-"""Sonido de la entrada (sintetizado, sin grabaciones): motor diésel que se acerca y frena + chime de bienvenida.
+"""Sonido de la entrada: motor diésel real (grabación CC0) que se acerca y frena + chime de bienvenida.
 Sincronizado con la animación: llegada en 3.6 s con frenado easeOutQuart."""
-import sys, wave
+import os, sys, wave
 import numpy as np
+
+# Grabación del motor (CC0): https://bigsoundbank.com/big-diesel-engine-s0967.html → tools/audio/source/0967.wav
+RECORDING = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), "source", "0967.wav")
 
 SR = 44100
 INTRO = 3.6
@@ -25,25 +28,28 @@ b = 1 - (1 - u) ** 4                       # posición normalizada
 speed = 4 * (1 - u) ** 3 * (t < INTRO)     # derivada: rápido al inicio, 0 al llegar
 dist = 22 * (1 - b) + 2.5                  # metros a la cámara
 
-# --- motor diésel 4 cilindros: rpm baja al frenar y queda en ralentí ---
-rpm = 780 + 1500 * speed / 4 + 120 * np.exp(-((t - INTRO - 0.05) / 0.12) ** 2)  # pequeño acelerón al asentar
-rpm += 25 * np.sin(2 * np.pi * 0.7 * t)                                      # ralentí irregular
-f0 = rpm / 60 * 2                                                            # explosiones por segundo
-phase = 2 * np.pi * np.cumsum(f0) / SR
-eng = np.zeros_like(t)
-# armónicos con más energía en 2-6 (≈ 50-300 Hz): es lo que se oye del motor en parlantes de auto
-for k, amp in enumerate([0.35, 0.8, 1.0, 0.95, 0.8, 0.6, 0.45, 0.32, 0.22, 0.15, 0.1, 0.07], start=1):
-    jitter = 1 + 0.08 * lowpass(rng.standard_normal(len(t)), 8.0) * 6
-    eng += amp * jitter * np.sin(k * phase + rng.uniform(0, 6.28))
-# golpeteo diésel: ruido modulado por cada explosión
-pulse = np.clip(np.sin(phase), 0, 1) ** 6
-clatter = lowpass(lowpass(rng.standard_normal(len(t)), 1400), 1400) * pulse * 1.6
-eng = eng * 0.5 + clatter
-# más grave y apagado de lejos
-eng = lowpass(lowpass(eng, 250 + 1800 / (1 + dist / 4)), 1200)
+# --- motor: grabación real de un diésel 4 cilindros en ralentí (BigSoundBank #0967, CC0) ---
+# Se reproduce acelerada al inicio (más rpm) y vuelve a su velocidad normal al frenar, como al soltar el acelerador.
+def load_wav(path):
+    with wave.open(path) as w:
+        sr = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
+    return x, sr
+
+rec, rec_sr = load_wav(RECORDING)
+rec = rec[int(2.0 * rec_sr):int(46.0 * rec_sr)]          # solo el ralentí estable (sin arranque ni apagado)
+rec -= np.mean(rec)
+rec /= np.sqrt(np.mean(rec ** 2)) * 4                     # nivel parejo
+ratio = 1.0 + 0.65 * speed / 4 + 0.12 * np.exp(-((t - INTRO - 0.05) / 0.12) ** 2)   # acelerón al asentar
+pos = np.cumsum(ratio) * rec_sr / SR + 1.5 * rec_sr      # posición de lectura (en muestras de la grabación)
+i0 = np.floor(pos).astype(int) % (len(rec) - 1)
+frac = pos - np.floor(pos)
+eng = rec[i0] * (1 - frac) + rec[i0 + 1] * frac
+# de lejos más apagado (el aire y la distancia se comen los agudos)
+eng = lowpass(lowpass(eng, 500 + 7000 / (1 + dist / 3)), 9000)
 
 # --- llantas rodando ---
-tire = lowpass(lowpass(rng.standard_normal(len(t)), 300 + 500 * speed / 4), 600) * (speed / 4) ** 0.8 * 1.2
+tire = lowpass(lowpass(rng.standard_normal(len(t)), 300 + 500 * speed / 4), 600) * (speed / 4) ** 0.8 * 0.5
 
 # --- volumen por distancia ---
 gain = 1 / (1 + dist / 3.0)
@@ -51,7 +57,7 @@ gain /= gain.max()
 fade = np.clip((TOTAL - 0.4 - t) / 1.6, 0, 1) ** 1.5    # el motor se pierde al final
 fade_in = np.clip(t / 0.5, 0, 1)
 duck = 1 - 0.55 * np.clip((t - INTRO) / 0.5, 0, 1)      # baja para dejar oír el chime
-car = (eng * 0.9 + tire) * gain * fade * fade_in * duck
+car = (eng + tire) * gain * fade * fade_in * duck
 
 # --- golpe de suspensión al detenerse ---
 ts = t - INTRO

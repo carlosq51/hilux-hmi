@@ -209,7 +209,13 @@ class HiluxScene(
                 val mi = rm.getMaterialInstanceAt(ri, p)
                 when (mi.name) {
                     "Headlight" -> headlights += mi
-                    "Taillight" -> taillights += mi
+                    "Taillight" -> {
+                        taillights += mi
+                        // Mica de la Hilux apagada: rojo rubí oscuro (sRGB #8F0B0B → lineal 0.275, 0.0034, 0.0034)
+                        runCatching { mi.setParameter("baseColorFactor", 0.275f, 0.0034f, 0.0034f, 1f) }
+                        runCatching { mi.setParameter("metallicFactor", 0f) }
+                        runCatching { mi.setParameter("roughnessFactor", 0.35f) }
+                    }
                     "Paint" -> paint += mi
                 }
             }
@@ -470,7 +476,8 @@ class HiluxScene(
         val r = 0.9f + 1.6f * lightLevel
         headlights.forEach { runCatching { it.setParameter("emissiveFactor", h * 0.9f, h * 0.95f, h) } }
         // rojo puro y moderado: con mucha intensidad el mapeo de tonos lo lava hacia naranja/blanco
-        taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, 0f, r * 0.10f) } }   // pizca de azul: compensa el corrimiento a naranja
+        // LED de stop: rojo puro (~625 nm ≈ sRGB #FF1400 → lineal 1, 0.007, 0), sin azul (el azul lo vuelve rosado)
+        taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, r * 0.007f, 0f) } }
     }
 
     // ---------------- Iluminación de estudio procedural ----------------

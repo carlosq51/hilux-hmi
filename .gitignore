@@ -16,3 +16,6 @@ tools/blender/out/
 
 # Modelos fuente descargados (pesados y con licencias de terceros)
 tools/blender/source/
+
+# Grabaciones originales (CC0, se descargan de BigSoundBank; ver tools/audio/intro_sound.py)
+tools/audio/source/

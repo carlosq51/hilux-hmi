@@ -20,3 +20,7 @@ relación con Toyota.
 ## Datos
 
 - Clima: Open-Meteo (https://open-meteo.com), CC BY 4.0.
+
+## Sonido
+
+- Motor de la entrada: "Big diesel engine" (#0967) por Joseph Sardin, [BigSoundBank](https://bigsoundbank.com/big-diesel-engine-s0967.html), CC0. Procesado con `tools/audio/intro_sound.py` (cambio de rpm, distancia, chime sintetizado).
