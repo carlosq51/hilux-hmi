@@ -37,7 +37,7 @@ private fun skyFor(a: Ambience): Triple<Color, Color, Color> = when {
 
 /** Tiempo en segundos que solo se lee en la fase de dibujo (no recompone la pantalla). */
 @Composable
-private fun rememberClock(): () -> Float {
+internal fun rememberClock(): () -> Float {
     val t = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
