@@ -284,7 +284,28 @@ if paint:
     b.inputs["Metallic"].default_value = 0.0
     b.inputs["Roughness"].default_value = 0.22
 unify(cfg["head"], "Headlight")
-unify(cfg["tail"], "Taillight")
+tail = unify(cfg["tail"], "Taillight")
+if tail:
+    # Luz trasera roja y opaca como en una camioneta real (en el 2021 era vidrio casi transparente y metálico:
+    # reflejaba el estudio y no se veía roja). La app la enciende con emisión roja.
+    b = principled(tail)
+    for key in ("Base Color", "Metallic", "Roughness", "Alpha", "Emission Color"):
+        if key in b.inputs:
+            for link in list(b.inputs[key].links):
+                tail.node_tree.links.remove(link)
+    b.inputs["Base Color"].default_value = (0.55, 0.0, 0.0, 1.0)
+    b.inputs["Metallic"].default_value = 0.0
+    b.inputs["Roughness"].default_value = 0.25
+    b.inputs["Alpha"].default_value = 1.0
+    for key in ("Transmission Weight", "Transmission"):
+        if key in b.inputs:
+            b.inputs[key].default_value = 0.0
+    if "Emission Color" in b.inputs:
+        b.inputs["Emission Color"].default_value = (1.0, 0.0, 0.0, 1.0)
+    if hasattr(tail, "blend_method"):
+        tail.blend_method = "OPAQUE"
+    if hasattr(tail, "surface_render_method"):
+        tail.surface_render_method = "DITHERED"
 
 # Sombras horneadas (occlusion): usan el segundo mapa UV, que se borra arriba; desalineadas oscurecen
 # la pintura ("blanco plomo"). Se quitan de todos los materiales.

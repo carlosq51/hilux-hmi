@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import pe.hilux.hmi.IntroSound
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
 import pe.hilux.hmi.ui.theme.Hmi
@@ -96,6 +97,31 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
             )
         }
 
+        // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
+        val clock = rememberClock()
+        Canvas(Modifier.fillMaxSize()) {
+            clock()
+            val s = scene ?: return@Canvas
+            val level = s.beamLevel.coerceIn(0f, 1.5f)
+            if (level < 0.02f) return@Canvas
+            val p = s.lampScreen
+            for (i in 0..1) {
+                val hx = p[i * 3]; val hy = p[i * 3 + 1]
+                val lx = p[12 + i * 4]; val ly = p[12 + i * 4 + 1]
+                val rx = p[12 + i * 4 + 2]; val ry = p[12 + i * 4 + 3]
+                val cx = (lx + rx) / 2; val cy = (ly + ry) / 2
+                val beam = androidx.compose.ui.graphics.Path().apply { moveTo(hx, hy); lineTo(lx, ly); lineTo(rx, ry); close() }
+                drawPath(beam, Brush.linearGradient(listOf(Color(0xFFEAF2FF).copy(alpha = 0.22f * level), Color.Transparent),
+                    start = Offset(hx, hy), end = Offset(cx, cy)))
+                // charco de luz en el piso
+                val r = kotlin.math.hypot(rx - lx, ry - ly) * 0.55f
+                val pool = Offset(hx + (cx - hx) * 0.45f, hy + (cy - hy) * 0.45f)
+                scale(1f, 0.35f, pivot = pool) {
+                    drawCircle(Brush.radialGradient(listOf(Color(0xFFDDE8FF).copy(alpha = 0.18f * level), Color.Transparent), pool, r), r, pool)
+                }
+            }
+        }
+
         // Al cambiar de modelo se recrea la vista 3D (y se libera la anterior).
         key(model) {
             val holder = remember { arrayOfNulls<HiluxScene>(1) }
@@ -106,6 +132,7 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                         if (android.os.Build.HARDWARE != "ranchu") {
                             val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL)
                             s.enableTouchOrbit()
+                            s.onIntroStart = { pe.hilux.hmi.IntroSound.play(ctx) }
                             holder[0] = s
                             scene = s
                         }
@@ -117,6 +144,31 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                 onDispose {
                     holder[0]?.destroy()
                     if (scene === holder[0]) scene = null
+                }
+            }
+        }
+
+        // Brillo de los faros y de las luces traseras encima del 3D (solo si miran a la cámara)
+        Canvas(Modifier.fillMaxSize()) {
+            clock()
+            val s = scene ?: return@Canvas
+            val head = s.headLevel
+            val p = s.lampScreen
+            val night = s.beamLevel.coerceIn(0f, 1f)
+            for (i in 0..3) {
+                val vis = p[i * 3 + 2]
+                if (vis < 0.02f) continue
+                val c = Offset(p[i * 3], p[i * 3 + 1])
+                val isHead = i < 2
+                val k = vis * if (isHead) (0.25f + 0.75f * night) * head.coerceAtMost(2.5f) else (0.3f + 0.7f * night)
+                if (k < 0.02f) continue
+                val col = if (isHead) Color(0xFFF2F6FF) else Color(0xFFFF1A10)
+                val r = size.minDimension * (if (isHead) 0.05f else 0.035f) * (0.6f + 0.4f * k)
+                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.55f * k).coerceAtMost(0.9f)), Color.Transparent), c, r), r, c)
+                drawCircle(col.copy(alpha = (0.9f * k).coerceAtMost(1f)), r * 0.12f, c)
+                if (isHead && night > 0.3f) {      // destello horizontal tipo lente
+                    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, col.copy(alpha = 0.35f * k), Color.Transparent),
+                        startX = c.x - r * 2.2f, endX = c.x + r * 2.2f), Offset(c.x - r * 2.2f, c.y), Offset(c.x + r * 2.2f, c.y), 1.5f)
                 }
             }
         }
@@ -152,7 +204,12 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
     }
 
     // Arranca la animación de entrada cuando termina la bienvenida.
-    LaunchedEffect(revealed, scene) { if (revealed) scene?.start(resetIntro = true) }
+    LaunchedEffect(revealed, scene) {
+        if (!revealed) return@LaunchedEffect
+        val s = scene
+        if (s != null && s.supported) s.start(resetIntro = true)      // el sonido lo dispara la propia escena
+        else IntroSound.play(context)                                  // sin 3D: suena igual con la bienvenida
+    }
 
     // Sin renderizar mientras el launcher está en segundo plano (ahorra GPU para Waze, etc.).
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -172,7 +229,7 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
         speedKmh = state.speedKmh
         pitchDeg = state.pitchDeg
         rollDeg = state.rollDeg
-        lightsOn = state.headlightsOn
+        lightsOn = ambience.night        // de día luces diurnas; de noche faros encendidos
         this.ambience = ambience
     }
 }

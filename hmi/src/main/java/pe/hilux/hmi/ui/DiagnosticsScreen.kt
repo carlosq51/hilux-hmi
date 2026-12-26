@@ -64,6 +64,12 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActionButton("Abrir opciones de desarrollador") { openDeveloperOptions(context) }
             ActionButton("Ajustes del sistema") { context.tryStart(Intent(Settings.ACTION_SETTINGS)) }
+            var sound by remember { mutableStateOf(pe.hilux.hmi.IntroSound.isEnabled(context)) }
+            ActionButton(if (sound) "Sonido de entrada: SÍ" else "Sonido de entrada: NO") {
+                sound = !sound
+                pe.hilux.hmi.IntroSound.setEnabled(context, sound)
+                if (sound) pe.hilux.hmi.IntroSound.play(context)
+            }
         }
         // Créditos de los modelos 3D (requisito de la licencia CC BY 4.0)
         Text(
