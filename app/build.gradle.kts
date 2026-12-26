@@ -61,7 +61,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":updater"))
+    implementation(project(":hmi"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -74,10 +74,6 @@ dependencies {
     implementation(libs.androidx.animation)
     implementation(libs.androidx.icons.extended)
 
-    // Motor 3D: modelo glTF de la Hilux exportado desde Blender
-    implementation(libs.filament.android)
-    implementation(libs.filament.gltfio)
-    implementation(libs.filament.utils)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

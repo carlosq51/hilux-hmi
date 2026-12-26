@@ -23,6 +23,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Vista previa de la interfaz del radio (misma pantalla 1280x800, escalada) -->
+        <activity
+            android:name=".RadioPreviewActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+
         <service
             android:name=".LinkService"
             android:exported="false"

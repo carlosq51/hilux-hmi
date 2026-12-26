@@ -58,7 +58,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":updater"))
+    implementation(project(":hmi"))   // interfaz del radio para la vista previa (incluye :updater)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

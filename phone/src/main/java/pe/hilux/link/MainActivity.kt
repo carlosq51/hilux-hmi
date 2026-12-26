@@ -53,7 +53,8 @@ class MainActivity : ComponentActivity() {
         val updater = Updater(applicationContext, BuildConfig.UPDATE_REPO, "hilux-link.apk", BuildConfig.VERSION_NAME)
         setContent {
             LaunchedEffect(Unit) { updater.check() }
-            LinkScreen(updater, onStart = ::requestAndStart, onStop = ::stop, onCalibrate = ::calibrate)
+            LinkScreen(updater, onStart = ::requestAndStart, onStop = ::stop, onCalibrate = ::calibrate,
+                onPreview = { startActivity(Intent(this, RadioPreviewActivity::class.java)) })
         }
     }
 
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit, onCalibrate: () -> Unit) {
+private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit, onCalibrate: () -> Unit, onPreview: () -> Unit) {
     val s by LinkService.status.collectAsStateWithLifecycle()
     Column(
         Modifier.fillMaxSize().background(Bg).padding(28.dp),
@@ -89,6 +90,10 @@ private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit
             Angle("LATERAL", s.roll, s.running)
         }
 
+        Spacer(Modifier.height(32.dp))
+        OutlinedButton(onClick = onPreview, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
+            Text("Ver la interfaz del radio", color = Cool)
+        }
         Spacer(Modifier.weight(1f))
         UpdateCard(updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
         Spacer(Modifier.height(20.dp))

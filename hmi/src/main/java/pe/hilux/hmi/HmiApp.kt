@@ -1,0 +1,100 @@
+package pe.hilux.hmi
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import pe.hilux.hmi.ui.AppDrawer
+import pe.hilux.hmi.ui.DiagnosticsScreen
+import pe.hilux.hmi.ui.HomeScreen
+import pe.hilux.hmi.ui.WeatherUi
+import pe.hilux.hmi.ui.WelcomeAnimation
+import pe.hilux.hmi.ui.theme.Hmi
+import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.VehicleState
+import pe.hilux.hmi.vehicle.WeatherKind
+import pe.hilux.hmi.vehicle.WeatherMode
+import pe.hilux.hmi.vehicle.WeatherReport
+import pe.hilux.hmi.vehicle.WeatherSource
+import pe.hilux.update.UpdateState
+import pe.hilux.update.Updater
+
+/**
+ * Interfaz completa del radio. [updater] es null en la vista previa del celular
+ * (ahí no se ofrece actualizar el radio).
+ */
+@Composable
+fun HmiApp(
+    stateFlow: Flow<VehicleState>,
+    updater: Updater?,
+    appVersion: String,
+    weatherFlow: Flow<WeatherReport?>,
+) {
+    val state by stateFlow.collectAsStateWithLifecycle(initialValue = VehicleState())
+    val update = updater?.state?.collectAsStateWithLifecycle()?.value
+    val report by weatherFlow.collectAsStateWithLifecycle(initialValue = null)
+    val prefs = LocalContext.current.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE)
+    var weatherMode by remember {
+        mutableStateOf(runCatching { WeatherMode.valueOf(prefs.getString("weatherMode", "AUTO")!!) }.getOrDefault(WeatherMode.AUTO))
+    }
+    val ambience = weatherMode.ambience
+        ?: report?.ambience
+        ?: Ambience(WeatherKind.CLEAR, WeatherSource.nightByClock())
+    val weatherUi = WeatherUi(ambience, weatherMode, report?.temperatureC) {
+        weatherMode = weatherMode.next()
+        prefs.edit().putString("weatherMode", weatherMode.name).apply()
+    }
+    var showWelcome by rememberSaveable { mutableStateOf(true) }
+    var showDrawer by remember { mutableStateOf(false) }
+    var showDiag by remember { mutableStateOf(false) }
+
+    // Revisa GitHub al arrancar (con margen para que el WiFi conecte) y luego cada 6 horas.
+    if (updater != null) LaunchedEffect(Unit) {
+        delay(20_000)
+        while (true) {
+            updater.check()
+            delay(6 * 60 * 60 * 1000L)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Hmi.Background)) {
+        HomeScreen(
+            state = state,
+            revealed = !showWelcome,
+            updateVersion = (update as? UpdateState.Available)?.release?.version,
+            weather = weatherUi,
+            onOpenDrawer = { showDrawer = true },
+            onOpenDiagnostics = { showDiag = true },
+        )
+
+        if (showDiag) DiagnosticsScreen(updater, appVersion, onClose = { showDiag = false })
+
+        AnimatedVisibility(
+            visible = showDrawer,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 },
+        ) {
+            AppDrawer(onClose = { showDrawer = false })
+        }
+
+        if (showWelcome) {
+            WelcomeAnimation(onFinished = { showWelcome = false })
+        }
+    }
+}

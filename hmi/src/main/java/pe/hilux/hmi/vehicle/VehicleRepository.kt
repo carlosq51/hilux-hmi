@@ -14,9 +14,9 @@ import kotlin.math.sin
  *  - Celular: inclinación.
  *  - Motor (RPM, combustible, temperatura): simulado hasta tener OBD-II.
  */
-class VehicleRepository(context: Context) {
+class VehicleRepository(context: Context, phoneHost: String? = null) {
     private val gps = GpsSource(context).readings.onStart { emit(GpsReading()) }
-    private val phone = PhoneLink(context).readings.onStart { emit(PhoneReading()) }
+    private val phone = PhoneLink(context, phoneHost).readings.onStart { emit(PhoneReading()) }
     private val ticker = flow { var t = 0L; while (true) { emit(t++); delay(100) } }
 
     val state: Flow<VehicleState> = combine(gps, phone, ticker) { g, p, tick ->

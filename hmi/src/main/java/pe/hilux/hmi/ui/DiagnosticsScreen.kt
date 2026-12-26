@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import pe.hilux.hmi.BuildConfig
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.update.UpdateCard
 import pe.hilux.update.Updater
@@ -46,7 +45,7 @@ import java.io.File
 
 /** Diagnóstico del radio sin ADB: versión real, RAM, CPU, pantalla y apps relevantes. */
 @Composable
-fun DiagnosticsScreen(updater: Updater, onClose: () -> Unit) {
+fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit) {
     val context = LocalContext.current
     var report by remember { mutableStateOf("Leyendo…") }
     BackHandler(onBack = onClose)
@@ -58,8 +57,8 @@ fun DiagnosticsScreen(updater: Updater, onClose: () -> Unit) {
             Text("✕", color = Hmi.Text, fontSize = 28.sp,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClose).padding(8.dp))
         }
-        UpdateCard(
-            updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth().padding(top = 8.dp),
+        if (updater != null) UpdateCard(
+            updater, appVersion, Modifier.fillMaxWidth().padding(top = 8.dp),
             background = Hmi.Panel, text = Hmi.Text, dim = Hmi.TextDim, accent = Hmi.AccentCool,
         )
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

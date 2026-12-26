@@ -21,11 +21,11 @@ import java.net.Socket
  * el radio se conecta a <gateway>:5005 y recibe una línea JSON por muestra:
  *   {"v":1,"pitch":-2.1,"roll":0.4}
  */
-class PhoneLink(private val context: Context) {
+class PhoneLink(private val context: Context, private val fixedHost: String? = null) {
 
     val readings: Flow<PhoneReading> = flow {
         while (currentCoroutineContext().isActive) {
-            val gateway = findGateway()
+            val gateway = fixedHost ?: findGateway()
             if (gateway == null) {
                 emit(PhoneReading())
                 delay(3000)
