@@ -465,10 +465,12 @@ class HiluxScene(
         headLevel = lightLevel + lampBoost
         beamLevel = beam + lampBoost * 0.5f
         val h = headLevel * 40f * cur.lamps
-        val r = (0.35f + 0.65f * lightLevel) * 6f * min(cur.lamps, 2f)
+        // Rojo de stop: intensidad baja a propósito. Con mucha emisión el mapeo de tonos (ACES) corre el rojo
+        // hacia naranja; el brillo "encendido" lo pone el halo rojo que se dibuja encima del 3D.
+        val r = 0.9f + 1.6f * lightLevel
         headlights.forEach { runCatching { it.setParameter("emissiveFactor", h * 0.9f, h * 0.95f, h) } }
         // rojo puro y moderado: con mucha intensidad el mapeo de tonos lo lava hacia naranja/blanco
-        taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, 0f, 0f) } }
+        taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, 0f, r * 0.10f) } }   // pizca de azul: compensa el corrimiento a naranja
     }
 
     // ---------------- Iluminación de estudio procedural ----------------

@@ -162,7 +162,7 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                 val isHead = i < 2
                 val k = vis * if (isHead) (0.25f + 0.75f * night) * head.coerceAtMost(2.5f) else (0.3f + 0.7f * night)
                 if (k < 0.02f) continue
-                val col = if (isHead) Color(0xFFF2F6FF) else Color(0xFFFF1A10)
+                val col = if (isHead) Color(0xFFF2F6FF) else Color(0xFFFF0A1E)   // rojo puro, levemente carmesí
                 val r = size.minDimension * (if (isHead) 0.05f else 0.035f) * (0.6f + 0.4f * k)
                 drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.55f * k).coerceAtMost(0.9f)), Color.Transparent), c, r), r, c)
                 drawCircle(col.copy(alpha = (0.9f * k).coerceAtMost(1f)), r * 0.12f, c)
