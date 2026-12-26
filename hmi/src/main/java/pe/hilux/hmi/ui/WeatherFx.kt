@@ -125,7 +125,7 @@ fun WeatherParticles(ambience: Ambience, flash: Float, modifier: Modifier = Modi
 
     Canvas(modifier) {
         val t = clock()
-        val floorY = size.height * 0.81f
+        val floorY = size.height
         if (rain > 0.01f) {
             val count = (drops.size * (rain / 1.6f)).toInt().coerceAtMost(drops.size)
             val wind = 0.18f
@@ -135,20 +135,9 @@ fun WeatherParticles(ambience: Ambience, flash: Float, modifier: Modifier = Modi
                 val x = (d.x + p * wind * 0.25f) % 1f * size.width
                 val y = p * floorY
                 val len = d.len * size.height
-                drawLine(Color(0xFFBFD8F0).copy(alpha = d.alpha * minOf(1f, rain)), Offset(x, y - len), Offset(x + len * wind, y),
+                drawLine(Color(0xFFD5E2EE).copy(alpha = 0.55f * d.alpha * minOf(1f, rain)), Offset(x, y - len), Offset(x + len * wind, y),
                     strokeWidth = 1.2f, cap = StrokeCap.Round)
-                // salpicadura al tocar el piso
-                if (p > 0.96f) {
-                    val s = (p - 0.96f) / 0.04f
-                    scale(1f, 0.3f, pivot = Offset(x, floorY)) {
-                        drawCircle(Color(0xFFBFD8F0).copy(alpha = (1f - s) * 0.5f), 3f + s * 9f, Offset(x, floorY),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
-                    }
-                }
             }
-            // charco brillante en el piso
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Hmi.AccentCool.copy(alpha = 0.08f * minOf(1f, rain)), Color.Transparent)),
-                Offset(size.width * 0.12f, floorY - 2f), Size(size.width * 0.76f, 10f))
         }
         if (snow > 0.01f) {
             flakes.forEach { f ->

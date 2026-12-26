@@ -1,54 +1,73 @@
 package pe.hilux.hmi.ui
 
+import android.graphics.BlurMaskFilter
 import android.view.TextureView
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
-import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 import pe.hilux.hmi.IntroSound
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
+import pe.hilux.hmi.scene.Scenery
 import pe.hilux.hmi.ui.theme.Hmi
-import pe.hilux.hmi.vehicle.VehicleState
 import pe.hilux.hmi.vehicle.Ambience
+import pe.hilux.hmi.vehicle.Landscape
+import pe.hilux.hmi.vehicle.VehicleState
 import pe.hilux.hmi.vehicle.WeatherKind
-import androidx.compose.animation.core.Animatable
-import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.random.Random
 
-/** Escenario central: piso iluminado + Hilux 3D (Filament) que se puede girar con el dedo. */
+/**
+ * Escenario a pantalla completa, estilo Jetour: foto panorámica real del paisaje + Hilux 3D (Filament) con la luz
+ * y el sol de esa misma foto, sombra en el piso, y paneles encima. Se gira con el dedo; el paisaje gira con ella.
+ */
 @Composable
-fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, modifier: Modifier = Modifier) {
+fun VehicleStage(
+    state: VehicleState,
+    revealed: Boolean,
+    ambience: Ambience,
+    landscape: Landscape,
+    selectorBottom: Dp,
+    modifier: Modifier = Modifier,
+) {
     var scene by remember { mutableStateOf<HiluxScene?>(null) }
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE)
@@ -62,8 +81,8 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
             context.restartCurrentScreen()
         }
     }
-    val floor by animateFloatAsState(if (revealed) 1f else 0f, tween(1800), label = "floor")
     val flash = remember { Animatable(0f) }
+    val sceneryName = Scenery.nameFor(landscape)
 
     // Tormenta: relámpagos cada 5-14 s (a veces dobles)
     LaunchedEffect(ambience.kind) {
@@ -77,28 +96,36 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
         }
     }
 
+    // Hacia dónde mira la cámara: el fondo solo se redibuja cuando cambia
+    var camYaw by remember { mutableFloatStateOf(0f) }
+    var camPitch by remember { mutableFloatStateOf(HiluxScene.HOME_PITCH) }
+    LaunchedEffect(scene) {
+        val s = scene ?: return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            if (abs(s.cameraYaw - camYaw) > 0.0003f) camYaw = s.cameraYaw
+            if (abs(s.cameraPitch - camPitch) > 0.0003f) camPitch = s.cameraPitch
+        }
+    }
+
     Box(modifier) {
-        // Piso: halo elíptico + línea de luz, da sensación de "showroom"
+        PhotoBackdrop(sceneryName, ambience, { camYaw }, { camPitch }, Modifier.fillMaxSize())
+
+        // Sombras en el piso (debajo del 3D): contacto bajo la camioneta + sombra del sol
+        val clock = rememberClock()
+        val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+        val shadowPath = remember { android.graphics.Path() }
         Canvas(Modifier.fillMaxSize()) {
-            val cy = size.height * 0.70f
-            scale(1f, 0.22f, pivot = Offset(size.width / 2, cy)) {
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(Hmi.AccentCool.copy(alpha = 0.22f * floor), Color.Transparent),
-                        center = Offset(size.width / 2, cy), radius = size.width * 0.48f,
-                    ),
-                    radius = size.width * 0.48f, center = Offset(size.width / 2, cy),
-                )
-            }
-            drawRect(
-                Brush.horizontalGradient(listOf(Color.Transparent, Hmi.AccentCool.copy(alpha = 0.5f * floor), Color.Transparent)),
-                topLeft = Offset(size.width * 0.1f, cy + size.height * 0.11f),
-                size = Size(size.width * 0.8f, 1.5f),
-            )
+            clock()
+            val s = scene ?: return@Canvas
+            if (!s.shadowsReady) return@Canvas
+            val night = ambience.night
+            drawSoftPolygon(s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f, shadowPaint, shadowPath)
+            drawSoftPolygon(s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f, shadowPaint, shadowPath)
+            drawSoftPolygon(s.footprint, 4, 0.5f, size.minDimension * 0.008f, shadowPaint, shadowPath, shrink = 0.9f)
         }
 
         // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
-        val clock = rememberClock()
         Canvas(Modifier.fillMaxSize()) {
             clock()
             val s = scene ?: return@Canvas
@@ -111,13 +138,12 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                 val rx = p[12 + i * 4 + 2]; val ry = p[12 + i * 4 + 3]
                 val cx = (lx + rx) / 2; val cy = (ly + ry) / 2
                 val beam = androidx.compose.ui.graphics.Path().apply { moveTo(hx, hy); lineTo(lx, ly); lineTo(rx, ry); close() }
-                drawPath(beam, Brush.linearGradient(listOf(Color(0xFFEAF2FF).copy(alpha = 0.22f * level), Color.Transparent),
+                drawPath(beam, Brush.linearGradient(listOf(Color(0xFFFFF4E0).copy(alpha = 0.20f * level), Color.Transparent),
                     start = Offset(hx, hy), end = Offset(cx, cy)))
-                // charco de luz en el piso
                 val r = kotlin.math.hypot(rx - lx, ry - ly) * 0.55f
                 val pool = Offset(hx + (cx - hx) * 0.45f, hy + (cy - hy) * 0.45f)
                 scale(1f, 0.35f, pivot = pool) {
-                    drawCircle(Brush.radialGradient(listOf(Color(0xFFDDE8FF).copy(alpha = 0.18f * level), Color.Transparent), pool, r), r, pool)
+                    drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF0DA).copy(alpha = 0.16f * level), Color.Transparent), pool, r), r, pool)
                 }
             }
         }
@@ -132,7 +158,7 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                         if (android.os.Build.HARDWARE != "ranchu") {
                             val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL)
                             s.enableTouchOrbit()
-                            s.onIntroStart = { pe.hilux.hmi.IntroSound.play(ctx) }
+                            s.onIntroStart = { IntroSound.play(ctx) }
                             holder[0] = s
                             scene = s
                         }
@@ -160,16 +186,13 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                 if (vis < 0.02f) continue
                 val c = Offset(p[i * 3], p[i * 3 + 1])
                 val isHead = i < 2
-                val k = vis * if (isHead) (0.25f + 0.75f * night) * head.coerceAtMost(2.5f) else (0.3f + 0.7f * night)
+                // de día casi nada (el sol manda); de noche, halo de lente
+                val k = vis * if (isHead) (0.08f + 0.92f * night) * head.coerceAtMost(2.5f) else (0.15f + 0.85f * night)
                 if (k < 0.02f) continue
-                val col = if (isHead) Color(0xFFF2F6FF) else Color(0xFFFF1400)   // rojo LED de stop (~625 nm), sin azul
-                val r = size.minDimension * (if (isHead) 0.05f else 0.035f) * (0.6f + 0.4f * k)
-                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.55f * k).coerceAtMost(0.9f)), Color.Transparent), c, r), r, c)
-                drawCircle(col.copy(alpha = (0.9f * k).coerceAtMost(1f)), r * 0.12f, c)
-                if (isHead && night > 0.3f) {      // destello horizontal tipo lente
-                    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, col.copy(alpha = 0.35f * k), Color.Transparent),
-                        startX = c.x - r * 2.2f, endX = c.x + r * 2.2f), Offset(c.x - r * 2.2f, c.y), Offset(c.x + r * 2.2f, c.y), 1.5f)
-                }
+                val col = if (isHead) Color(0xFFF4F7FF) else Color(0xFFFF1400)   // rojo LED de stop (~625 nm), sin azul
+                val r = size.minDimension * (if (isHead) 0.045f else 0.03f) * (0.6f + 0.4f * k)
+                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.5f * k).coerceAtMost(0.85f)), Color.Transparent), c, r), r, c)
+                drawCircle(col.copy(alpha = (0.85f * k).coerceAtMost(1f)), r * 0.1f, c)
             }
         }
 
@@ -177,15 +200,15 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
 
         // Selector de modelo: 2021 | 2026
         Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
-                .clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF)).padding(3.dp),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = selectorBottom)
+                .clip(RoundedCornerShape(10.dp)).background(Color(0x66080C12)).padding(3.dp),
         ) {
             HiluxScene.MODELS.keys.forEach { year ->
                 val on = year == model
                 Text(
                     year, color = if (on) Hmi.Text else Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.5.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .background(if (on) Hmi.AccentCool.copy(alpha = 0.18f) else Color.Transparent)
+                        .background(if (on) Color(0x33FFFFFF) else Color.Transparent)
                         .clickable(enabled = !on && switchingTo == null) {
                             prefs.edit().putString("model", year).commit()   // commit: antes de reiniciar
                             switchingTo = year
@@ -231,5 +254,27 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
         rollDeg = state.rollDeg
         lightsOn = ambience.night        // de día luces diurnas; de noche faros encendidos
         this.ambience = ambience
+        scenery = sceneryName
     }
+}
+
+/** Polígono negro difuminado (sombra suave), con blur nativo (acelerado por hardware desde Android 9). */
+private fun DrawScope.drawSoftPolygon(
+    pts: FloatArray, n: Int, alpha: Float, blur: Float,
+    paint: android.graphics.Paint, path: android.graphics.Path, shrink: Float = 1f,
+) {
+    if (n < 3 || alpha < 0.01f) return
+    var cx = 0f; var cy = 0f
+    for (i in 0 until n) { cx += pts[i * 2]; cy += pts[i * 2 + 1] }
+    cx /= n; cy /= n
+    path.reset()
+    for (i in 0 until n) {
+        val x = cx + (pts[i * 2] - cx) * shrink
+        val y = cy + (pts[i * 2 + 1] - cy) * shrink
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    paint.color = Color.Black.copy(alpha = alpha.coerceIn(0f, 1f)).toArgb()
+    paint.maskFilter = if (blur > 0.5f) BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL) else null
+    drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
 }

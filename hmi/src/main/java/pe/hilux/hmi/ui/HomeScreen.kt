@@ -85,20 +85,24 @@ fun HomeScreen(
     Box(
         Modifier.fillMaxSize().background(Hmi.Background)
     ) {
-        // Cielo según el clima + viñeta inferior
-        WeatherBackdrop(weather.ambience, Modifier.fillMaxSize())
-        LandscapeBackdrop(weather.landscape, weather.ambience, Modifier.fillMaxSize())
+        // Estilo Jetour: la Hilux en su paisaje real ocupa toda la pantalla; los paneles flotan encima
+        VehicleStage(
+            state, revealed, weather.ambience, weather.landscape ?: Landscape.HILLS,
+            selectorBottom = 112.dp, modifier = Modifier.fillMaxSize(),
+        )
+        // velos arriba y abajo para que se lean la barra y el dock sobre cielos claros
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000)), startY = size.height * 0.7f))
+            drawRect(Brush.verticalGradient(listOf(Color(0xC0000000), Color(0x55000000), Color.Transparent), endY = size.height * 0.2f))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000)), startY = size.height * 0.78f))
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
             TopBar(state, updateVersion, onOpenDiagnostics, weather)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                DriveColumn(state, Modifier.width(290.dp).fillMaxHeight())
-                VehicleStage(state, revealed, weather.ambience, Modifier.weight(1f).fillMaxHeight())
-                OffroadColumn(state, Modifier.width(290.dp).fillMaxHeight())
+                DriveColumn(state, Modifier.width(270.dp).fillMaxHeight())
+                Spacer(Modifier.weight(1f))      // aquí se ve la camioneta (los toques pasan a la vista 3D)
+                OffroadColumn(state, Modifier.width(270.dp).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))
             Dock(

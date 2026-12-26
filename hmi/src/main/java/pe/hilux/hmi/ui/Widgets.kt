@@ -54,7 +54,8 @@ fun GlassPanel(modifier: Modifier = Modifier, content: @Composable BoxScope.() -
     Box(
         modifier
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0x16FFFFFF), Color(0x06FFFFFF))))
+            // vidrio ahumado: se lee sobre la foto del paisaje, de día o de noche
+            .background(Brush.verticalGradient(listOf(Color(0xB30D131A), Color(0x99080C11))))
             .border(1.dp, Brush.verticalGradient(listOf(Hmi.GlassBorder, Color.Transparent)), shape),
         content = content,
     )

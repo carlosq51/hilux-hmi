@@ -31,9 +31,10 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Escena 3D de la Hilux con Filament.
+ * Escena 3D de la Hilux con Filament, sobre un fondo fotográfico (PhotoBackdrop) que se dibuja detrás.
  * Modelos en assets/models (ver tools/blender/convert_model.py y CREDITS.md). Convenciones: metros, frente +X, arriba +Y,
  * ruedas wheel_FL/FR/RL/RR con el origen en el eje, materiales "Headlight" y "Taillight" emisivos.
+ * La luz ambiente y el sol salen del mismo panorama que el fondo (Scenery), así la pintura refleja el paisaje.
  */
 class HiluxScene(
     context: Context,
@@ -41,12 +42,16 @@ class HiluxScene(
     private val modelAsset: String = DEFAULT_MODEL,
 ) : Choreographer.FrameCallback {
 
+    private val appContext = context.applicationContext
+
     // ---- Entradas que la interfaz actualiza ----
     @Volatile var speedKmh = 0f
     @Volatile var pitchDeg = 0f
     @Volatile var rollDeg = 0f
     @Volatile var lightsOn = true
     @Volatile var ambience = Ambience()
+    /** Escenario fotográfico (nombre en assets/scenery); se carga en el siguiente cuadro. */
+    @Volatile var scenery: String? = null
 
     /** false si la GPU no soporta GLES 3: la escena queda vacía (no se renderiza). */
     var supported = true
@@ -68,11 +73,29 @@ class HiluxScene(
     var beamLevel = 0f
         private set
 
-    /** Piruetas que hace la camioneta de vez en cuando (también con doble toque). */
-    enum class Trick(val seconds: Float) { SPIN(4.6f), FLEX(4.2f), HOP(2.4f), SALUTE(2.6f), WHEELIE(3.2f) }
+    /** Sombra de contacto: huella de la camioneta en el piso (4 puntos x, y en px). */
+    val footprint = FloatArray(8)
+    /** Sombra del sol: polígono convexo en px (x, y) con [sunShadowCount] puntos, y su fuerza (0 nublado/noche). */
+    val sunShadow = FloatArray(16)
+    var sunShadowCount = 0
+        private set
+    var sunShadowStrength = 0f
+        private set
+    /** true cuando ya hay al menos un cuadro con las sombras calculadas. */
+    var shadowsReady = false
+        private set
 
-    /** Lanza una pirueta (al azar si [kind] es null). Se ignora durante la entrada o si ya hay una en curso. */
-    fun playTrick(kind: Trick? = null) { requestedTrick = kind ?: randomTrick() }
+    /** Orientación de la cámara respecto de la vista inicial (rad): giro a la derecha + y cabeceo hacia abajo +. */
+    @Volatile var cameraYaw = 0f
+        private set
+    @Volatile var cameraPitch = HOME_PITCH
+        private set
+
+    /** Movimientos: vuelta de cámara tipo showroom y saludo de luces. */
+    enum class Trick(val seconds: Float) { SHOWCASE(22f), SALUTE(2.6f) }
+
+    /** Lanza un movimiento (vuelta de cámara si [kind] es null). Se ignora durante la entrada o si ya hay uno en curso. */
+    fun playTrick(kind: Trick? = null) { requestedTrick = kind ?: Trick.SHOWCASE }
     @Volatile private var requestedTrick: Trick? = null
 
     /** Relámpago: destello de luz que se apaga en ~0.3 s. */
@@ -82,16 +105,17 @@ class HiluxScene(
     private val engine = Engine.create()
     private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply { isOpaque = false }
     private val manipulator = Manipulator.Builder()
-        .targetPosition(0f, 0.2f, 0f)
-        .orbitHomePosition(7.6f, 2.7f, 6.9f)   // 3/4 delantero derecho, como en la referencia
+        .targetPosition(TARGET[0], TARGET[1], TARGET[2])
+        .orbitHomePosition(EYE[0], EYE[1], EYE[2])   // 3/4 delantero derecho, a la altura de una persona (~1.8 m)
         .zoomSpeed(0.05f)
-        .orbitSpeed(0.004f, 0.004f)
+        .orbitSpeed(ORBIT_SPEED, ORBIT_SPEED)
         .viewport(max(1, textureView.width), max(1, textureView.height))
         .build(Manipulator.Mode.ORBIT)
     private val viewer = ModelViewer(textureView, engine, uiHelper, manipulator)
     private val choreographer = Choreographer.getInstance()
 
     private var center = floatArrayOf(0f, 0f, 0f)
+    private var half = floatArrayOf(2.6f, 0.9f, 1f)
     private var groundY = 0f
     private val wheels = mutableListOf<Pair<Int, FloatArray>>()   // instancia de transform + matriz base
     private val lamps = LAMPS[modelAsset] ?: LAMPS.getValue(DEFAULT_MODEL)
@@ -99,6 +123,11 @@ class HiluxScene(
     private val taillights = mutableListOf<MaterialInstance>()
     private val paint = mutableListOf<MaterialInstance>()
     private lateinit var indirect: IndirectLight
+    private var reflections: Texture? = null
+    private var loadedScenery: String? = null
+    /** Escala de la luz ambiente del escenario (iguala el brillo medio al del estudio con que se ajustó todo). */
+    private var iblScale = 1f
+    private val sunDir = floatArrayOf(0.35f, 0.8f, 0.45f).also { normalize(it) }
 
     /** Iluminación actual (se interpola hacia la del clima elegido). */
     private val cur = Lighting(110_000f, floatArrayOf(1f, 0.96f, 0.9f), 28_000f, 0.22f, 1f)
@@ -112,7 +141,7 @@ class HiluxScene(
 
     init {
         textureView.isOpaque = false
-        viewer.cameraFocalLength = 38f
+        viewer.cameraFocalLength = FOCAL_MM
         viewer.view.blendMode = View.BlendMode.TRANSLUCENT
         viewer.view.antiAliasing = View.AntiAliasing.FXAA
         viewer.renderer.clearOptions = viewer.renderer.clearOptions.apply {
@@ -131,7 +160,11 @@ class HiluxScene(
         val taps = GestureDetector(textureView.context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDoubleTap(e: MotionEvent): Boolean { playTrick(); return true }
         })
-        textureView.setOnTouchListener { v, e -> taps.onTouchEvent(e); viewer.onTouch(v, e) }
+        textureView.setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) endShowcase()   // el dedo manda
+            taps.onTouchEvent(e)
+            viewer.onTouch(v, e)
+        }
     }
 
     private var running = false
@@ -148,6 +181,7 @@ class HiluxScene(
     fun stop() {
         running = false
         choreographer.removeFrameCallback(this)
+        endShowcase()
     }
 
     fun destroy() {
@@ -163,8 +197,9 @@ class HiluxScene(
         choreographer.postFrameCallback(this)
         if (startNanos == 0L) {
             startNanos = frameTimeNanos
+            endShowcase()
             trick = null; requestedTrick = null
-            nextTrickAt = INTRO_SECONDS + 25f       // la primera pirueta llega pronto, luego cada 1-2 min
+            nextTrickAt = INTRO_SECONDS + 40f       // la primera vuelta llega pronto, luego cada pocos minutos
             onIntroStart?.invoke()
         }
         if (lastNanos == 0L) lastNanos = frameTimeNanos
@@ -172,12 +207,13 @@ class HiluxScene(
         val t = (frameTimeNanos - startNanos) / 1e9f
         lastNanos = frameTimeNanos
 
+        if (scenery != loadedScenery) applyScenery(scenery)
         updateRoot(t, dt)
         updateWheels(dt)
         updateAmbience(dt)
         updateLights(dt)
         viewer.render(frameTimeNanos)
-        updateLampScreen()
+        updateScreenData()
     }
 
     // ---------------- Modelo ----------------
@@ -190,6 +226,7 @@ class HiluxScene(
 
         val box = asset.boundingBox
         center = box.center.copyOf()
+        half = box.halfExtent.copyOf()
         groundY = -box.halfExtent[1]  // tras centrar, el suelo queda en -halfExtentY
 
         val tm = engine.transformManager
@@ -199,7 +236,6 @@ class HiluxScene(
             val inst = tm.getInstance(entity)
             val m = tm.getTransform(inst, FloatArray(16))
             wheels += inst to m
-            if (name.startsWith("wheel_R")) rearAxleX = m[12]
         }
 
         val rm = engine.renderableManager
@@ -220,6 +256,67 @@ class HiluxScene(
                 }
             }
         }
+    }
+
+    // ---------------- Escenario fotográfico ----------------
+
+    /** Cambia la luz ambiente (reflejos del paisaje) y la dirección del sol al escenario pedido. */
+    private fun applyScenery(name: String?) {
+        loadedScenery = name
+        val info = name?.let { Scenery.load(appContext, it) } ?: return
+        val light = runCatching { buildSceneryLight(info) }.getOrNull() ?: return
+        val old = indirect
+        val oldTex = reflections
+        indirect = light.first
+        reflections = light.second
+        viewer.scene.indirectLight = indirect
+        runCatching { engine.destroyIndirectLight(old) }
+        oldTex?.let { runCatching { engine.destroyTexture(it) } }
+        // brillo difuso medio comparable al del estudio original (irradiancia 0.55 × 28 000)
+        val sh0 = 0.2126f * info.sh[0] + 0.7152f * info.sh[1] + 0.0722f * info.sh[2]
+        iblScale = (0.55f / sh0.coerceAtLeast(0.05f)).coerceIn(0.2f, 3f)
+        info.sunDir.copyInto(sunDir); normalize(sunDir)
+        if (sunDir[1] < 0.2f) { sunDir[1] = 0.2f; normalize(sunDir) }      // sol muy bajo: sombras interminables
+        indirect.intensity = cur.ibl * iblScale
+    }
+
+    private fun buildSceneryLight(info: Scenery): Pair<IndirectLight, Texture?> {
+        val builder = IndirectLight.Builder().irradiance(3, info.sh).intensity(cur.ibl)
+        val format = listOf(Texture.InternalFormat.R11F_G11F_B10F, Texture.InternalFormat.RGB16F, Texture.InternalFormat.RGBA16F)
+            .firstOrNull { Texture.isTextureFormatSupported(engine, it) }
+        var texture: Texture? = null
+        if (format != null) {
+            val bytes = appContext.assets.open(info.ibl).use { it.readBytes() }
+            val count = bytes.size / 2
+            val size = sqrt(count / 18.0).toInt()                       // 6 caras × N × N × RGB
+            val halves = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val buffer = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder())
+            val fb = buffer.asFloatBuffer()
+            for (i in 0 until count) fb.put(halfToFloat(halves.get(i)))
+            texture = Texture.Builder()
+                .width(size).height(size).levels(8)
+                .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
+                .format(format)
+                .build(engine)
+            val faceBytes = size * size * 3 * 4
+            val pbd = Texture.PixelBufferDescriptor(buffer, Texture.Format.RGB, Texture.Type.FLOAT)
+            texture.generatePrefilterMipmap(engine, pbd, IntArray(6) { it * faceBytes }, Texture.PrefilterOptions())
+            builder.reflections(texture)
+        }
+        return builder.build(engine) to texture
+    }
+
+    private fun halfToFloat(h: Short): Float {
+        val bits = h.toInt() and 0xFFFF
+        val sign = bits and 0x8000
+        val exp = (bits ushr 10) and 0x1F
+        val mant = bits and 0x3FF
+        val f = when (exp) {
+            0 -> if (mant == 0) 0f else mant / 1024f * 6.1035156e-5f     // subnormal
+            31 -> 65504f
+            else -> java.lang.Float.intBitsToFloat(((exp - 15 + 127) shl 23) or (mant shl 13))
+        }
+        return if (sign != 0) -f else f
     }
 
     private val root = FloatArray(16)
@@ -264,15 +361,9 @@ class HiluxScene(
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, px, 0f, pz)                // posición en el camino de entrada
         Matrix.translateM(root, 0, 0f, groundY, 0f)          // pivote en el suelo
-        Matrix.translateM(root, 0, 0f, tLift, 0f)            // salto
-        Matrix.rotateM(root, 0, yaw + tYaw, 0f, 1f, 0f)       // rumbo en la curva (0 al llegar) + giro
+        Matrix.rotateM(root, 0, yaw, 0f, 1f, 0f)             // rumbo en la curva (0 al llegar)
         Matrix.rotateM(root, 0, smoothPitch + brakeDip + tPitch, 0f, 0f, 1f)   // nariz arriba = +Z
-        Matrix.rotateM(root, 0, smoothRoll + tRoll, 1f, 0f, 0f)       // lado derecho abajo = +X
-        if (tWheelie != 0f) {                                 // caballito: pivota en el eje trasero
-            Matrix.translateM(root, 0, rearAxleX - center[0], 0f, 0f)
-            Matrix.rotateM(root, 0, tWheelie, 0f, 0f, 1f)
-            Matrix.translateM(root, 0, -(rearAxleX - center[0]), 0f, 0f)
-        }
+        Matrix.rotateM(root, 0, smoothRoll, 1f, 0f, 0f)      // lado derecho abajo = +X
         Matrix.translateM(root, 0, 0f, -groundY, 0f)
         Matrix.translateM(root, 0, -center[0], -center[1], -center[2])
 
@@ -280,29 +371,28 @@ class HiluxScene(
         tm.setTransform(tm.getInstance(asset.root), root)
     }
 
-    // ---------------- Piruetas ----------------
+    // ---------------- Movimientos ----------------
 
     private var trick: Trick? = null
-    private var lastTrick: Trick? = null
     private var trickT = 0f
     private var nextTrickAt = Float.MAX_VALUE
-    private var rearAxleX = -1.55f
-    private var tYaw = 0f; private var tPitch = 0f; private var tRoll = 0f; private var tLift = 0f; private var tWheelie = 0f
+    private var tPitch = 0f
     private var lampBoost = 0f
-
-    private fun randomTrick(): Trick {
-        val options = Trick.entries.filter { it != lastTrick }
-        return options[Random.nextInt(options.size)]
-    }
+    private var showcaseGrab = false
+    private var showcaseStarted = false
+    private var grabX = 0
+    private var grabY = 0
 
     private fun updateTrick(t: Float, dt: Float, introDone: Boolean) {
-        tYaw = 0f; tPitch = 0f; tRoll = 0f; tLift = 0f; tWheelie = 0f; lampBoost = 0f
+        tPitch = 0f; lampBoost = 0f
         if (!introDone) return
         if (trick == null) {
             val req = requestedTrick
             val auto = t > nextTrickAt && speedKmh < 5f        // solo estacionado
             if (req != null || auto) {
-                trick = req ?: randomTrick(); requestedTrick = null; trickT = 0f
+                // de noche, a veces saluda con las luces; si no, la cámara da una vuelta lenta
+                trick = req ?: if (lightsOn && Random.nextFloat() < 0.35f) Trick.SALUTE else Trick.SHOWCASE
+                requestedTrick = null; trickT = 0f; showcaseStarted = false
             } else return
         }
         val tr = trick ?: return
@@ -310,60 +400,59 @@ class HiluxScene(
         val p = (trickT / tr.seconds).coerceIn(0f, 1f)
         val pi = PI.toFloat()
         when (tr) {
-            Trick.SPIN -> {                                    // vuelta completa en el sitio, inclinándose en el giro
-                tYaw = 360f * easeInOutCubic(p)
-                tRoll = -3.5f * sin(pi * p)
-            }
-            Trick.FLEX -> {                                    // cruce de ejes: balanceo todoterreno
-                val env = sin(pi * p)
-                tRoll = 7f * sin(2f * pi * 1.5f * p) * env
-                tPitch = 3f * sin(2f * pi * 1.5f * p + 1.2f) * env
-            }
-            Trick.HOP -> {                                     // salto y aterrizaje con rebote
-                val air = 0.42f
-                if (p < air) {
-                    val q = p / air
-                    tLift = 0.38f * sin(pi * q)
-                    tPitch = 3f * sin(pi * q) - 2f * q
-                } else {
-                    val a = (p - air) * tr.seconds
-                    tLift = -0.06f * exp(-a * 6f) * cos(a * 16f)
-                    tPitch = -2.5f * exp(-a * 5f) * cos(a * 11f)
+            Trick.SHOWCASE -> {                                // vuelta completa de cámara, como en un showroom
+                if (!showcaseStarted) {                        // primer cuadro: "agarra" la cámara
+                    showcaseStarted = true
+                    grabX = textureView.width / 2; grabY = textureView.height / 2
+                    manipulator.grabBegin(grabX, grabY, false)
+                    showcaseGrab = true
                 }
+                if (showcaseGrab) {
+                    val dx = (easeInOutSine(p) * 2f * pi / ORBIT_SPEED).toInt()
+                    manipulator.grabUpdate(grabX - dx, grabY)
+                } else trickT = tr.seconds                      // el usuario la interrumpió con el dedo
             }
-            Trick.SALUTE -> {                                  // dos cambios de luces y un cabeceo de saludo
+            Trick.SALUTE -> {                                  // dos cambios de luces y un cabeceo leve
                 val f = (p * 4f).toInt()
                 lampBoost = if (p < 0.62f && f % 2 == 0) 1.5f else 0f
-                tPitch = -2.2f * sin(2f * pi * 2f * p) * sin(pi * p)
-            }
-            Trick.WHEELIE -> {                                 // caballito sobre el eje trasero
-                val up = smoothstep(0f, 0.25f, p) * (1f - smoothstep(0.7f, 0.88f, p))
-                val wobble = 1.2f * sin(trickT * 7f) * smoothstep(0.2f, 0.3f, p) * (1f - smoothstep(0.6f, 0.7f, p))
-                val land = if (p > 0.88f) -1.5f * exp(-(p - 0.88f) * tr.seconds * 6f) * cos((p - 0.88f) * tr.seconds * 14f) else 0f
-                tWheelie = 11f * up + wobble + land
+                tPitch = -1.2f * sin(2f * pi * 2f * p) * sin(pi * p)
             }
         }
-        if (p >= 1f) {
-            lastTrick = tr; trick = null
-            nextTrickAt = t + 50f + Random.nextFloat() * 60f
+        if (p >= 1f || trickT >= tr.seconds) {
+            endShowcase()
+            trick = null
+            nextTrickAt = t + 120f + Random.nextFloat() * 120f
         }
     }
 
-    private fun easeInOutCubic(x: Float) = if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
+    private fun endShowcase() {
+        if (showcaseGrab) {
+            runCatching { manipulator.grabEnd() }
+            showcaseGrab = false
+        }
+    }
 
-    // ---------------- Luces en pantalla ----------------
+    private fun easeInOutSine(x: Float) = (1f - cos(PI.toFloat() * x)) / 2f
+
+    // ---------------- Datos en pantalla: luces, sombras, cámara ----------------
 
     private val viewM = DoubleArray(16)
     private val projM = DoubleArray(16)
     private val camPos = FloatArray(3)
     private val vin = FloatArray(4)
     private val vout = FloatArray(4)
+    private val tmp2 = FloatArray(2)
 
     /** Proyecta un punto del modelo (coordenadas glTF) a px de la vista; devuelve false si queda detrás de la cámara. */
     private fun project(x: Float, y: Float, z: Float, out: FloatArray, o: Int): Boolean {
         vin[0] = x; vin[1] = y; vin[2] = z; vin[3] = 1f
         Matrix.multiplyMV(vout, 0, root, 0, vin, 0)
-        val wx = vout[0].toDouble(); val wy = vout[1].toDouble(); val wz = vout[2].toDouble()
+        return projectWorld(vout[0], vout[1], vout[2], out, o)
+    }
+
+    /** Proyecta un punto del mundo a px de la vista. */
+    private fun projectWorld(wxf: Float, wyf: Float, wzf: Float, out: FloatArray, o: Int): Boolean {
+        val wx = wxf.toDouble(); val wy = wyf.toDouble(); val wz = wzf.toDouble()
         val ex = viewM[0] * wx + viewM[4] * wy + viewM[8] * wz + viewM[12]
         val ey = viewM[1] * wx + viewM[5] * wy + viewM[9] * wz + viewM[13]
         val ez = viewM[2] * wx + viewM[6] * wy + viewM[10] * wz + viewM[14]
@@ -389,11 +478,18 @@ class HiluxScene(
         return smoothstep(0.05f, 0.45f, d)
     }
 
-    private fun updateLampScreen() {
+    private fun updateScreenData() {
         val cam = viewer.camera
         cam.getViewMatrix(viewM)
         cam.getProjectionMatrix(projM)
         cam.getPosition(camPos)
+
+        // orientación de la cámara para encajar el fondo
+        val fx = TARGET[0] - camPos[0]; val fy = TARGET[1] - camPos[1]; val fz = TARGET[2] - camPos[2]
+        val hor = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-4f)
+        cameraYaw = atan2(fx * HOME_RIGHT[0] + fz * HOME_RIGHT[2], fx * HOME_FWD[0] + fz * HOME_FWD[2])
+        cameraPitch = atan2(-fy, hor)
+
         val l = lamps
         val out = lampScreen
         for ((i, side) in listOf(-1f, 1f).withIndex()) {
@@ -405,6 +501,57 @@ class HiluxScene(
             project(l[0] + 7f, 0f, hz * 2.2f - 1.3f, out, 12 + i * 4)
             project(l[0] + 7f, 0f, hz * 2.2f + 1.3f, out, 12 + i * 4 + 2)
         }
+        updateShadows()
+    }
+
+    private val hullIn = FloatArray(16)
+    private val corner = FloatArray(4)
+
+    /** Huella (sombra de contacto) y sombra del sol proyectada en el piso, como polígonos en pantalla. */
+    private fun updateShadows() {
+        val bottom = center[1] - half[1]
+        val hx = half[0] * 0.94f; val hz = half[2] * 0.86f      // sin espejos ni el borde de la caja
+        var ok = true
+        var k = 0
+        for (sx in floatArrayOf(-1f, 1f)) for (sz in floatArrayOf(-1f, 1f)) {
+            val zz = if (sx > 0) sz else -sz                      // orden en anillo: (-,+) (-,-) (+,-) (+,+)
+            ok = ok && project(center[0] + sx * hx, bottom, center[2] + zz * hz, footprint, k * 2)
+            k++
+        }
+        // sombra del sol: esquinas de la carrocería (desde ~30 cm del piso) llevadas al piso en la dirección del sol
+        var n = 0
+        val sy = sunDir[1].coerceAtLeast(0.15f)
+        for (cx in floatArrayOf(-1f, 1f)) for (cy in floatArrayOf(0.32f, 1.85f)) for (cz in floatArrayOf(-1f, 1f)) {
+            corner[0] = center[0] + cx * hx; corner[1] = bottom + cy * half[1]; corner[2] = center[2] + cz * hz; corner[3] = 1f
+            Matrix.multiplyMV(vout, 0, root, 0, corner, 0)
+            val drop = (vout[1] - groundY) / sy
+            if (projectWorld(vout[0] - sunDir[0] * drop, groundY, vout[2] - sunDir[2] * drop, tmp2, 0)) {
+                hullIn[n * 2] = tmp2[0]; hullIn[n * 2 + 1] = tmp2[1]; n++
+            }
+        }
+        sunShadowCount = convexHull(hullIn, n, sunShadow)
+        val sunny = (cur.sun / 110_000f).coerceIn(0f, 1f)
+        sunShadowStrength = if (lightsOn) 0f else sunny
+        shadowsReady = ok
+    }
+
+    /** Envolvente convexa (cadena monótona) de [n] puntos; devuelve cuántos quedaron en [out]. */
+    private fun convexHull(p: FloatArray, n: Int, out: FloatArray): Int {
+        if (n < 3) return 0
+        val idx = (0 until n).sortedWith(compareBy({ p[it * 2] }, { p[it * 2 + 1] }))
+        val h = IntArray(2 * n)
+        var m = 0
+        fun cross(o: Int, a: Int, b: Int) =
+            (p[a * 2] - p[o * 2]) * (p[b * 2 + 1] - p[o * 2 + 1]) - (p[a * 2 + 1] - p[o * 2 + 1]) * (p[b * 2] - p[o * 2])
+        for (i in idx) { while (m >= 2 && cross(h[m - 2], h[m - 1], i) <= 0f) m--; h[m++] = i }
+        val lower = m + 1
+        for (j in idx.indices.reversed().drop(1)) {
+            val i = idx[j]
+            while (m >= lower && cross(h[m - 2], h[m - 1], i) <= 0f) m--; h[m++] = i
+        }
+        val count = min(m - 1, out.size / 2)
+        for (i in 0 until count) { out[i * 2] = p[h[i] * 2]; out[i * 2 + 1] = p[h[i] * 2 + 1] }
+        return count
     }
 
     private val wheelTmp = FloatArray(16)
@@ -438,7 +585,7 @@ class HiluxScene(
         }
         if (!a.night) return day
         // Noche: luz de luna fría, ambiente bajo y faros protagonistas
-        return Lighting(2_500f, floatArrayOf(0.6f, 0.7f, 1f), day.ibl * 0.22f, day.roughness, 3f)
+        return Lighting(2_500f, floatArrayOf(0.6f, 0.7f, 1f), day.ibl * 0.18f, day.roughness, 3f)
     }
 
     private fun updateAmbience(dt: Float) {
@@ -456,8 +603,9 @@ class HiluxScene(
         if (li != 0) {
             lm.setIntensity(li, cur.sun)
             lm.setColor(li, cur.sunColor[0], cur.sunColor[1], cur.sunColor[2])
+            lm.setDirection(li, -sunDir[0], -sunDir[1], -sunDir[2])
         }
-        indirect.intensity = cur.ibl + flash * 140_000f
+        indirect.intensity = cur.ibl * iblScale + flash * 140_000f
         paint.forEach { runCatching { it.setParameter("roughnessFactor", cur.roughness) } }
     }
 
@@ -475,12 +623,11 @@ class HiluxScene(
         // hacia naranja; el brillo "encendido" lo pone el halo rojo que se dibuja encima del 3D.
         val r = 0.9f + 1.6f * lightLevel
         headlights.forEach { runCatching { it.setParameter("emissiveFactor", h * 0.9f, h * 0.95f, h) } }
-        // rojo puro y moderado: con mucha intensidad el mapeo de tonos lo lava hacia naranja/blanco
         // LED de stop: rojo puro (~625 nm ≈ sRGB #FF1400 → lineal 1, 0.007, 0), sin azul (el azul lo vuelve rosado)
         taillights.forEach { runCatching { it.setParameter("emissiveFactor", r, r * 0.007f, 0f) } }
     }
 
-    // ---------------- Iluminación de estudio procedural ----------------
+    // ---------------- Iluminación de estudio procedural (hasta que carga el escenario) ----------------
 
     /**
      * Entorno tipo estudio generado en código (sin archivos): cielo gris azulado, franja
@@ -526,6 +673,7 @@ class HiluxScene(
                 val offsets = IntArray(6) { it * faceBytes }
                 texture.generatePrefilterMipmap(engine, pbd, offsets, Texture.PrefilterOptions())
                 builder.reflections(texture)
+                reflections = texture
             }
         }
         return builder.build(engine)
@@ -550,6 +698,11 @@ class HiluxScene(
         return floatArrayOf(r, g, b)
     }
 
+    private fun normalize(v: FloatArray) {
+        val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).coerceAtLeast(1e-6f)
+        v[0] /= l; v[1] /= l; v[2] /= l
+    }
+
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun easeOutQuart(t: Float): Float { val v = 1f - t; return 1f - v * v * v * v }
     private fun smoothstep(a: Float, b: Float, x: Float): Float {
@@ -563,6 +716,18 @@ class HiluxScene(
         /** Modelos disponibles: año -> archivo en assets. */
         val MODELS = linkedMapOf("2021" to "models/hilux_2021.glb", "2026" to "models/hilux_2026.glb")
         const val DEFAULT_MODEL = "models/hilux_2021.glb"
+
+        /** Lente de la cámara (mm, sensor de 24 mm de alto): el fondo fotográfico usa el mismo campo de visión. */
+        const val FOCAL_MM = 28f
+        /** Cámara inicial: ojo y objetivo (el modelo queda centrado en el origen, piso en ≈ -0.92 m). */
+        private val EYE = floatArrayOf(7.6f, 0.9f, 6.9f)
+        private val TARGET = floatArrayOf(0f, 0.2f, 0f)
+        private val HOME_FWD = floatArrayOf(-7.6f, 0f, -6.9f).also {
+            val l = sqrt(it[0] * it[0] + it[2] * it[2]); it[0] /= l; it[2] /= l
+        }
+        private val HOME_RIGHT = floatArrayOf(-HOME_FWD[2], 0f, HOME_FWD[0])
+        val HOME_PITCH = atan2(EYE[1] - TARGET[1], sqrt(EYE[0] * EYE[0] + EYE[2] * EYE[2]))
+        private const val ORBIT_SPEED = 0.004f     // rad por px de arrastre
 
         /**
          * Luces de cada modelo en coordenadas glTF (m): faro x, y, |z| y stop x, y, |z|.
