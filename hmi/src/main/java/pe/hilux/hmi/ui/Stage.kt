@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.hmi.vehicle.VehicleState
@@ -48,8 +49,18 @@ import kotlin.random.Random
 @Composable
 fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, modifier: Modifier = Modifier) {
     var scene by remember { mutableStateOf<HiluxScene?>(null) }
-    val prefs = LocalContext.current.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE)
-    var model by remember { mutableStateOf(prefs.getString("model", null)?.takeIf { it in HiluxScene.MODELS } ?: "2021") }
+    val context = LocalContext.current
+    val prefs = context.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE)
+    // El modelo se lee una vez; cambiarlo guarda la elección y reinicia la pantalla (motor 3D limpio).
+    val model = remember { prefs.getString("model", null)?.takeIf { it in HiluxScene.MODELS } ?: "2021" }
+    var switchingTo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(switchingTo) {
+        if (switchingTo != null) {
+            scene?.stop()
+            delay(300)                      // deja ver el aviso
+            context.restartCurrentScreen()
+        }
+    }
     val floor by animateFloatAsState(if (revealed) 1f else 0f, tween(1800), label = "floor")
     val flash = remember { Animatable(0f) }
 
@@ -123,12 +134,19 @@ fun VehicleStage(state: VehicleState, revealed: Boolean, ambience: Ambience, mod
                     year, color = if (on) Hmi.Text else Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.5.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
                         .background(if (on) Hmi.AccentCool.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable {
-                            model = year
-                            prefs.edit().putString("model", year).apply()
+                        .clickable(enabled = !on && switchingTo == null) {
+                            prefs.edit().putString("model", year).commit()   // commit: antes de reiniciar
+                            switchingTo = year
                         }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
+            }
+        }
+
+        // Aviso mientras se reinicia
+        switchingTo?.let { year ->
+            Box(Modifier.fillMaxSize().background(Color(0xCC05080C)), contentAlignment = Alignment.Center) {
+                Text("Cambiando a Hilux $year…", color = Hmi.Text, fontSize = 16.sp, letterSpacing = 2.sp)
             }
         }
     }
