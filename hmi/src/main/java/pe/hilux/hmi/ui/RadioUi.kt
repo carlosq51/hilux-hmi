@@ -33,8 +33,8 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -187,7 +187,7 @@ fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f)) {
                     Text(s.name ?: "Radio ${s.band.name}", color = Hmi.Text, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        s.rds ?: if (s.linked) "${s.band.name}${if (s.stereo) " · Estéreo" else ""}" else "Vista previa · toca para abrir la radio",
+                        if (s.muted) "En pausa" else s.rds ?: if (s.linked) "${s.band.name}${if (s.stereo) " · Estéreo" else ""}" else "Vista previa · toca para abrir la radio",
                         color = Hmi.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -198,6 +198,15 @@ fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
             BandScale(s, favs, Modifier.fillMaxWidth().height(14.dp))
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // pausa / play (en radio en vivo, pausar = silenciar), píldora como la de Spotify
+                Box(
+                    Modifier.width(64.dp).height(38.dp).clip(RoundedCornerShape(19.dp)).background(tileColor(Radio.stations(ctx).colorIndex(s.band, s.khz), s.band, s.khz))
+                        .clickable(onClickLabel = if (s.muted) "Reproducir" else "Pausar") { tuner.toggleMute() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (s.muted) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, tint = Color(0xFF0B1620), modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(10.dp))
                 CircleIcon(Icons.Rounded.SkipPrevious, 40.dp, "Emisora anterior") { tuner.seek(false) }
                 Spacer(Modifier.width(6.dp))
                 CircleIcon(Icons.Rounded.SkipNext, 40.dp, "Emisora siguiente") { tuner.seek(true) }
@@ -328,8 +337,8 @@ fun RadioScreen(onClose: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally)) {
                     CircleIcon(Icons.Rounded.SkipPrevious, 72.dp, "Buscar emisora anterior") { tuner.seek(false) }
-                    CircleIcon(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, 96.dp,
-                        if (s.muted) "Activar sonido" else "Silenciar", filled = true) { tuner.toggleMute() }
+                    CircleIcon(if (s.muted) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, 96.dp,
+                        if (s.muted) "Reproducir" else "Pausar", filled = true) { tuner.toggleMute() }
                     CircleIcon(Icons.Rounded.SkipNext, 72.dp, "Buscar emisora siguiente") { tuner.seek(true) }
                     Row(
                         Modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(28.dp))

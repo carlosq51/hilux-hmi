@@ -25,6 +25,7 @@ data class TunerState(
     /** Texto RDS (canción, programa…), si la emisora lo manda. */
     val rds: String? = null,
     val stereo: Boolean = false,
+    /** En pausa. La radio en vivo no se puede pausar: pausar = silenciar el sintonizador. */
     val muted: Boolean = false,
     /** false = vista previa: todavía no controla el sintonizador real (lo sigue usando la radio original). */
     val linked: Boolean = false,

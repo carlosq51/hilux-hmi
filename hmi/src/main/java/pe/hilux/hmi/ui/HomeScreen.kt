@@ -114,7 +114,7 @@ fun HomeScreen(
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                     // primero se elige la fuente (Radio | Spotify); debajo, su tarjeta
                     Column(Modifier.fillMaxWidth()) {
-                        SourceSwitch(musicSource, onPickSource, Modifier.padding(bottom = 8.dp))
+                        SourceSwitch(musicSource, onPickSource, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                         if (musicSource == MusicSource.RADIO) {
                             RadioBar(onOpen = onOpenRadio, modifier = Modifier.fillMaxWidth())
                         } else MediaBar(
