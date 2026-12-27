@@ -167,7 +167,7 @@ private fun WavyProgress(fraction: Float, modifier: Modifier) {
         val f = fraction.coerceIn(0f, 1f)
         val cy = size.height / 2
         val x1 = size.width * f
-        val waveLen = 22.dp.toPx()
+        val waveLen = 48.dp.toPx()   // ondas largas y pocas, como en Android Auto
         val a = 3.dp.toPx()
         drawLine(Color(0x66FFFFFF), Offset(x1, cy), Offset(size.width, cy), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
         path.reset()
