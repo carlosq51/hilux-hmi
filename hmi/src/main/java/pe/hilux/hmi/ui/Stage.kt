@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,7 +47,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import pe.hilux.hmi.GraphicsQuality
 import pe.hilux.hmi.IntroSound
+import pe.hilux.hmi.cine.CineLayer
+import pe.hilux.hmi.cine.CineLibrary
 import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
@@ -87,6 +91,14 @@ fun VehicleStage(
     }
     val flash = remember { Animatable(0f) }
     val sceneryName = Scenery.nameFor(landscape)
+
+    // Calidad gráfica (Ajustes). En Cine, mientras no estén los videos de este paisaje, se ve el 3D en BAJA.
+    val quality = remember { GraphicsQuality.load(context) }
+    val cine = quality == GraphicsQuality.CINE && CineLibrary.available
+    val cineStatus by remember(model, sceneryName) { CineLibrary.status(model, sceneryName) }.collectAsState()
+    if (cine) LaunchedEffect(model, sceneryName) { CineLibrary.ensure(model, sceneryName) }
+    val cineReady = cine && cineStatus is CineLibrary.Status.Ready
+    val quality3d = if (quality == GraphicsQuality.CINE) GraphicsQuality.BAJA else quality
     remember { Sfx.load(context.applicationContext) }
     val speedNow by rememberUpdatedState(state.speedKmh)
 
@@ -126,89 +138,94 @@ fun VehicleStage(
     val clock = { frame.intValue }
 
     Box(modifier) {
-        PhotoBackdrop(sceneryName, ambience, { camYaw }, { camPitch }, Modifier.fillMaxSize())
+        PhotoBackdrop(sceneryName, ambience, { if (cineReady) 0f else camYaw }, { if (cineReady) HiluxScene.HOME_PITCH else camPitch }, Modifier.fillMaxSize())
 
-        // Sombras en el piso (debajo del 3D): contacto bajo la camioneta + sombra del sol
-        val shadows = remember { SoftShadows() }
-        Canvas(Modifier.fillMaxSize()) {
-            clock()
-            val s = scene ?: return@Canvas
-            if (!s.shadowsReady) return@Canvas
-            val night = ambience.night
-            shadows.draw(this, s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f)
-            shadows.draw(this, s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f)
-            shadows.draw(this, s.footprint, 4, 0.5f, size.minDimension * 0.008f, shrink = 0.9f)
-        }
+        if (cineReady) {
+            CineLayer(model, sceneryName, ambience, revealed, state.speedKmh, Modifier.fillMaxSize())
+        } else {
 
-        // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
-        Canvas(Modifier.fillMaxSize()) {
-            clock()
-            val s = scene ?: return@Canvas
-            val level = s.beamLevel.coerceIn(0f, 1.5f)
-            if (level < 0.02f) return@Canvas
-            val p = s.lampScreen
-            for (i in 0..1) {
-                val hx = p[i * 3]; val hy = p[i * 3 + 1]
-                val lx = p[12 + i * 4]; val ly = p[12 + i * 4 + 1]
-                val rx = p[12 + i * 4 + 2]; val ry = p[12 + i * 4 + 3]
-                val cx = (lx + rx) / 2; val cy = (ly + ry) / 2
-                val beam = androidx.compose.ui.graphics.Path().apply { moveTo(hx, hy); lineTo(lx, ly); lineTo(rx, ry); close() }
-                drawPath(beam, Brush.linearGradient(listOf(Color(0xFFFFF4E0).copy(alpha = 0.20f * level), Color.Transparent),
-                    start = Offset(hx, hy), end = Offset(cx, cy)))
-                val r = kotlin.math.hypot(rx - lx, ry - ly) * 0.55f
-                val pool = Offset(hx + (cx - hx) * 0.45f, hy + (cy - hy) * 0.45f)
-                scale(1f, 0.35f, pivot = pool) {
-                    drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF0DA).copy(alpha = 0.16f * level), Color.Transparent), pool, r), r, pool)
-                }
+            // Sombras en el piso (debajo del 3D): contacto bajo la camioneta + sombra del sol
+            val shadows = remember { SoftShadows() }
+            Canvas(Modifier.fillMaxSize()) {
+                clock()
+                val s = scene ?: return@Canvas
+                if (!s.shadowsReady) return@Canvas
+                val night = ambience.night
+                shadows.draw(this, s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f)
+                shadows.draw(this, s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f)
+                shadows.draw(this, s.footprint, 4, 0.5f, size.minDimension * 0.008f, shrink = 0.9f)
             }
-        }
 
-        // Al cambiar de modelo se recrea la vista 3D (y se libera la anterior).
-        key(model) {
-            val holder = remember { arrayOfNulls<HiluxScene>(1) }
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).also { tv ->
-                        // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
-                        if (android.os.Build.HARDWARE != "ranchu") {
-                            val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL)
-                            s.enableTouchOrbit()
-                            s.onIntroStart = { IntroSound.play(ctx) }
-                            s.onSound = { Sfx.play(ctx, it) }
-                            holder[0] = s
-                            scene = s
-                        }
+            // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
+            Canvas(Modifier.fillMaxSize()) {
+                clock()
+                val s = scene ?: return@Canvas
+                val level = s.beamLevel.coerceIn(0f, 1.5f)
+                if (level < 0.02f) return@Canvas
+                val p = s.lampScreen
+                for (i in 0..1) {
+                    val hx = p[i * 3]; val hy = p[i * 3 + 1]
+                    val lx = p[12 + i * 4]; val ly = p[12 + i * 4 + 1]
+                    val rx = p[12 + i * 4 + 2]; val ry = p[12 + i * 4 + 3]
+                    val cx = (lx + rx) / 2; val cy = (ly + ry) / 2
+                    val beam = androidx.compose.ui.graphics.Path().apply { moveTo(hx, hy); lineTo(lx, ly); lineTo(rx, ry); close() }
+                    drawPath(beam, Brush.linearGradient(listOf(Color(0xFFFFF4E0).copy(alpha = 0.20f * level), Color.Transparent),
+                        start = Offset(hx, hy), end = Offset(cx, cy)))
+                    val r = kotlin.math.hypot(rx - lx, ry - ly) * 0.55f
+                    val pool = Offset(hx + (cx - hx) * 0.45f, hy + (cy - hy) * 0.45f)
+                    scale(1f, 0.35f, pivot = pool) {
+                        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF0DA).copy(alpha = 0.16f * level), Color.Transparent), pool, r), r, pool)
                     }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-            DisposableEffect(Unit) {
-                onDispose {
-                    holder[0]?.destroy()
-                    if (scene === holder[0]) scene = null
                 }
             }
-        }
 
-        // Brillo de los faros y de las luces traseras encima del 3D (solo si miran a la cámara)
-        Canvas(Modifier.fillMaxSize()) {
-            clock()
-            val s = scene ?: return@Canvas
-            val head = s.headLevel
-            val p = s.lampScreen
-            val night = s.beamLevel.coerceIn(0f, 1f)
-            for (i in 0..3) {
-                val vis = p[i * 3 + 2]
-                if (vis < 0.02f) continue
-                val c = Offset(p[i * 3], p[i * 3 + 1])
-                val isHead = i < 2
-                // de día casi nada (el sol manda); de noche, halo de lente
-                val k = vis * if (isHead) (0.08f + 0.92f * night) * head.coerceAtMost(2.5f) else (0.15f + 0.85f * night)
-                if (k < 0.02f) continue
-                val col = if (isHead) Color(0xFFF4F7FF) else Color(0xFFFF1400)   // rojo LED de stop (~625 nm), sin azul
-                val r = size.minDimension * (if (isHead) 0.045f else 0.03f) * (0.6f + 0.4f * k)
-                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.5f * k).coerceAtMost(0.85f)), Color.Transparent), c, r), r, c)
-                drawCircle(col.copy(alpha = (0.85f * k).coerceAtMost(1f)), r * 0.1f, c)
+            // Al cambiar de modelo se recrea la vista 3D (y se libera la anterior).
+            key(model) {
+                val holder = remember { arrayOfNulls<HiluxScene>(1) }
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).also { tv ->
+                            // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
+                            if (android.os.Build.HARDWARE != "ranchu") {
+                                val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL, quality3d)
+                                s.enableTouchOrbit()
+                                s.onIntroStart = { IntroSound.play(ctx) }
+                                s.onSound = { Sfx.play(ctx, it) }
+                                holder[0] = s
+                                scene = s
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                DisposableEffect(Unit) {
+                    onDispose {
+                        holder[0]?.destroy()
+                        if (scene === holder[0]) scene = null
+                    }
+                }
+            }
+
+            // Brillo de los faros y de las luces traseras encima del 3D (solo si miran a la cámara)
+            Canvas(Modifier.fillMaxSize()) {
+                clock()
+                val s = scene ?: return@Canvas
+                val head = s.headLevel
+                val p = s.lampScreen
+                val night = s.beamLevel.coerceIn(0f, 1f)
+                for (i in 0..3) {
+                    val vis = p[i * 3 + 2]
+                    if (vis < 0.02f) continue
+                    val c = Offset(p[i * 3], p[i * 3 + 1])
+                    val isHead = i < 2
+                    // de día casi nada (el sol manda); de noche, halo de lente
+                    val k = vis * if (isHead) (0.08f + 0.92f * night) * head.coerceAtMost(2.5f) else (0.15f + 0.85f * night)
+                    if (k < 0.02f) continue
+                    val col = if (isHead) Color(0xFFF4F7FF) else Color(0xFFFF1400)   // rojo LED de stop (~625 nm), sin azul
+                    val r = size.minDimension * (if (isHead) 0.045f else 0.03f) * (0.6f + 0.4f * k)
+                    drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.5f * k).coerceAtMost(0.85f)), Color.Transparent), c, r), r, c)
+                    drawCircle(col.copy(alpha = (0.85f * k).coerceAtMost(1f)), r * 0.1f, c)
+                }
             }
         }
 
@@ -234,6 +251,20 @@ fun VehicleStage(
             }
         }
 
+        // Modo Cine: progreso de la descarga de los videos de este paisaje
+        if (cine && !cineReady) {
+            val msg = when (val st = cineStatus) {
+                is CineLibrary.Status.Downloading -> "Descargando modo Cine… ${(st.progress * 100).toInt()} %"
+                is CineLibrary.Status.Failed -> "Modo Cine: sin conexión, se reintenta al cambiar de paisaje"
+                else -> "Preparando modo Cine…"
+            }
+            Text(
+                msg, color = Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = selectorBottom + 34.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0x99080C12)).padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+
         // Aviso mientras se reinicia
         switchingTo?.let { year ->
             Box(Modifier.fillMaxSize().background(Color(0xCC05080C)), contentAlignment = Alignment.Center) {
@@ -244,7 +275,7 @@ fun VehicleStage(
 
     // Arranca la animación de entrada cuando termina la bienvenida.
     LaunchedEffect(revealed, scene) {
-        if (!revealed) return@LaunchedEffect
+        if (!revealed || cineReady) return@LaunchedEffect          // en Cine suena con el video de llegada
         val s = scene
         if (s != null && s.supported) s.start(resetIntro = true)      // el sonido lo dispara la propia escena
         else IntroSound.play(context)                                  // sin 3D: suena igual con la bienvenida

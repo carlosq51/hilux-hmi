@@ -87,6 +87,7 @@ fun HmiApp(
     var showWelcome by rememberSaveable { mutableStateOf(true) }
     var showDrawer by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     // Actualización automática: revisa GitHub al arrancar (con margen para que el WiFi conecte)
     // y luego cada hora. Si hay versión nueva, la descarga e instala sola, pero solo con el auto
@@ -112,9 +113,11 @@ fun HmiApp(
             weather = weatherUi,
             onOpenDrawer = { showDrawer = true },
             onOpenDiagnostics = { showDiag = true },
+            onOpenSettings = { showSettings = true },
         )
 
         if (showDiag) DiagnosticsScreen(updater, appVersion, onClose = { showDiag = false })
+        if (showSettings) pe.hilux.hmi.ui.SettingsScreen(onClose = { showSettings = false })
 
         AnimatedVisibility(
             visible = showDrawer,

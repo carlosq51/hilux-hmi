@@ -17,6 +17,7 @@ import com.google.android.filament.android.UiHelper
 import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.google.android.filament.utils.Utils
+import pe.hilux.hmi.GraphicsQuality
 import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.vehicle.Ambience
 import pe.hilux.hmi.vehicle.WeatherKind
@@ -43,6 +44,7 @@ class HiluxScene(
     context: Context,
     private val textureView: TextureView,
     private val modelAsset: String = DEFAULT_MODEL,
+    private val quality: GraphicsQuality = GraphicsQuality.ALTA,
 ) : Choreographer.FrameCallback {
 
     private val appContext = context.applicationContext
@@ -206,7 +208,7 @@ class HiluxScene(
     override fun doFrame(frameTimeNanos: Long) {
         choreographer.postFrameCallback(this)
         // Máximo 30 cuadros por segundo: el Mali-G31 los sostiene parejos (mejor que 60 a saltos) y gasta la mitad.
-        if (lastNanos != 0L && startNanos != 0L && frameTimeNanos - lastNanos < MIN_FRAME_NANOS) return
+        if (lastNanos != 0L && startNanos != 0L && frameTimeNanos - lastNanos < minFrameNanos) return
         if (startNanos == 0L) {
             startNanos = frameTimeNanos
             endShowcase()
@@ -253,18 +255,30 @@ class HiluxScene(
      * a la vez). Bloom sobra (el brillo de los faros se dibuja en la interfaz), el SSAO casi no se nota sin piso 3D y el
      * FXAA es otra pasada completa: queda solo MSAA 4x, casi gratis en GPUs por mosaicos como Mali.
      */
+    private val minFrameNanos = if (quality == GraphicsQuality.BAJA) 40_000_000L else MIN_FRAME_NANOS   // BAJA: 20 fps
+
     private fun tuneForRadio() {
         val v = viewer.view
         v.antiAliasing = View.AntiAliasing.NONE
-        v.multiSampleAntiAliasingOptions = v.multiSampleAntiAliasingOptions.apply { enabled = true; sampleCount = 4 }
+        v.multiSampleAntiAliasingOptions = v.multiSampleAntiAliasingOptions.apply {
+            enabled = true; sampleCount = if (quality == GraphicsQuality.BAJA) 2 else 4
+        }
         v.bloomOptions = v.bloomOptions.apply { enabled = false }
         v.ambientOcclusionOptions = v.ambientOcclusionOptions.apply { enabled = false }
         v.renderQuality = v.renderQuality.apply { hdrColorBuffer = View.QualityLevel.LOW }
-        // Resolución dinámica: si un cuadro tarda, baja la resolución interna (hasta 70 %) en vez de trabarse.
-        v.dynamicResolutionOptions = v.dynamicResolutionOptions.apply {
-            enabled = true; minScale = 0.7f; maxScale = 1f; quality = View.QualityLevel.LOW
+        // Resolución interna: ALTA dinámica (baja hasta 70 % si un cuadro tarda); MEDIA 75 % y BAJA 60 % fijas.
+        val (minS, maxS) = when (quality) {
+            GraphicsQuality.ALTA -> 0.7f to 1f
+            GraphicsQuality.MEDIA -> 0.75f to 0.75f
+            else -> 0.6f to 0.6f
         }
-        viewer.renderer.setFrameRateOptions(Renderer.FrameRateOptions().apply { interval = 2f })   // apunta a 30 fps
+        v.dynamicResolutionOptions = v.dynamicResolutionOptions.apply {
+            enabled = true; minScale = minS; maxScale = maxS; quality = View.QualityLevel.LOW
+        }
+        v.setShadowingEnabled(quality == GraphicsQuality.ALTA)     // la sombra en el piso la dibuja la interfaz igual
+        viewer.renderer.setFrameRateOptions(Renderer.FrameRateOptions().apply {
+            interval = if (quality == GraphicsQuality.BAJA) 3f else 2f
+        })
     }
 
     /** true si algo de lo que se ve cambió desde el cuadro anterior (modelo, ruedas, cámara, luces, clima, tamaño). */
@@ -293,7 +307,8 @@ class HiluxScene(
     // ---------------- Modelo ----------------
 
     private fun loadModel(context: Context) {
-        val bytes = context.assets.open(modelAsset).use { it.readBytes() }
+        val file = quality.model(modelAsset).takeIf { f -> runCatching { context.assets.open(f).close() }.isSuccess } ?: modelAsset
+        val bytes = context.assets.open(file).use { it.readBytes() }
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
         viewer.loadModelGlb(buffer)
         val asset = viewer.asset ?: return

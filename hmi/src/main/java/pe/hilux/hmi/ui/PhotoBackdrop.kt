@@ -70,14 +70,7 @@ fun PhotoBackdrop(
     val tg by animateFloatAsState(g[3], tween(2500), label = "tg")
     val tb by animateFloatAsState(g[4], tween(2500), label = "tb")
     val filter = remember(bright, sat, tr, tg, tb) {
-        val m = ColorMatrix().apply { setToSaturation(sat) }
-        m.timesAssign(ColorMatrix(floatArrayOf(
-            tr * bright, 0f, 0f, 0f, 0f,
-            0f, tg * bright, 0f, 0f, 0f,
-            0f, 0f, tb * bright, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f,
-        )))
-        ColorFilter.colorMatrix(m)
+        ColorFilter.colorMatrix(ColorMatrix(gradeColorMatrix(floatArrayOf(bright, sat, tr, tg, tb))))
     }
 
     Crossfade(loaded, animationSpec = tween(1200), modifier = modifier, label = "scenery") { sc ->
@@ -119,8 +112,20 @@ fun PhotoBackdrop(
     }
 }
 
+/** Matriz de color 4×5 (formato de ColorMatrix) para una gradación [brillo, saturación, tinte R, G, B]. */
+internal fun gradeColorMatrix(g: FloatArray): FloatArray {
+    val m = android.graphics.ColorMatrix().apply { setSaturation(g[1]) }
+    m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+        g[2] * g[0], 0f, 0f, 0f, 0f,
+        0f, g[3] * g[0], 0f, 0f, 0f,
+        0f, 0f, g[4] * g[0], 0f, 0f,
+        0f, 0f, 0f, 1f, 0f,
+    )))
+    return m.array
+}
+
 /** brillo, saturación, tinte R, G, B */
-private fun gradeFor(a: Ambience): FloatArray {
+internal fun gradeFor(a: Ambience): FloatArray {
     val d = when (a.kind) {
         WeatherKind.CLEAR -> floatArrayOf(1f, 1.05f, 1f, 1f, 1f)
         WeatherKind.CLOUDY -> floatArrayOf(0.82f, 0.62f, 0.97f, 0.99f, 1.04f)

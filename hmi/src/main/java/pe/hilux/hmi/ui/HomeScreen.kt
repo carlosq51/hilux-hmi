@@ -80,6 +80,7 @@ fun HomeScreen(
     weather: WeatherUi,
     onOpenDrawer: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenSettings: () -> Unit = { },
 ) {
     val context = LocalContext.current
     Box(
@@ -114,7 +115,7 @@ fun HomeScreen(
                     DockEntry("Radio", Icons.Rounded.Radio) { context.launchFirst(Apps.radio) },
                     DockEntry("Teléfono", Icons.Rounded.Call) { context.launchFirst(Apps.phone) },
                     DockEntry("Apps", Icons.Rounded.Apps, onClick = onOpenDrawer),
-                    DockEntry("Ajustes", Icons.Rounded.Settings) { context.launchFirst(listOf(Intent(Settings.ACTION_SETTINGS))) },
+                    DockEntry("Ajustes", Icons.Rounded.Settings, onClick = onOpenSettings),
                     DockEntry("Diagnóstico", Icons.Rounded.Info, onClick = onOpenDiagnostics),
                 ),
             )
