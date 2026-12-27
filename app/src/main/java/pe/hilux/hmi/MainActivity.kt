@@ -34,7 +34,6 @@ class MainActivity : ComponentActivity() {
         val repository = VehicleRepository(applicationContext)
         val updater = Updater(applicationContext, BuildConfig.UPDATE_REPO, "hilux-hmi.apk", BuildConfig.VERSION_NAME)
         val weather = WeatherSource(applicationContext)
-        pe.hilux.hmi.cine.CineLibrary.init(applicationContext, BuildConfig.UPDATE_REPO)
         setContent {
             HmiTheme {
                 HmiApp(repository.state, updater, BuildConfig.VERSION_NAME, weather.reports)

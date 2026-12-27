@@ -18,6 +18,7 @@ import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.google.android.filament.utils.Utils
 import pe.hilux.hmi.GraphicsQuality
+import pe.hilux.hmi.Quality
 import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.vehicle.Ambience
 import pe.hilux.hmi.vehicle.WeatherKind
@@ -44,7 +45,7 @@ class HiluxScene(
     context: Context,
     private val textureView: TextureView,
     private val modelAsset: String = DEFAULT_MODEL,
-    private val quality: GraphicsQuality = GraphicsQuality.ALTA,
+    private val quality: Quality = Quality.ALTA,
 ) : Choreographer.FrameCallback {
 
     private val appContext = context.applicationContext
@@ -73,10 +74,16 @@ class HiluxScene(
 
     /**
      * Posición en pantalla (px de la vista) de las luces, para dibujar brillos y haces encima/debajo del 3D.
-     * [0..11]: faro izq, faro der, stop izq, stop der → (x, y, visibilidad 0..1).
+     * [0..11]: faro izq, faro der, stop izq, stop der → (x, y, visibilidad 0..1) del centro.
      * [12..19]: haz de cada faro sobre el piso → (x, y) del borde izquierdo y derecho a lo lejos.
+     * [20..35]: forma de cada luz (mismo orden) → (x, y) de un extremo y del otro: el brillo sigue al faro real.
      */
-    val lampScreen = FloatArray(20)
+    val lampScreen = FloatArray(36)
+    /** Contacto de cada rueda con el piso en pantalla (FL, FR, RL, RR → x, y), para el humo al frenar. */
+    val wheelScreen = FloatArray(8)
+    /** Humo de las llantas (0..1): el derrape al frenar en la llegada. */
+    var smokeLevel = 0f
+        private set
     /** Intensidad de faros (0 apagados, ~0.3 diurnas, 1 encendidos; más en el destello del saludo). */
     var headLevel = 0f
         private set
@@ -102,11 +109,13 @@ class HiluxScene(
     @Volatile var cameraPitch = HOME_PITCH
         private set
 
-    /** Movimientos: vuelta de cámara tipo showroom y saludo de luces. */
-    enum class Trick(val seconds: Float) { SHOWCASE(22f), SALUTE(2.6f) }
+    /** Movimientos: la camioneta gira sobre sí misma como en una tornamesa de showroom, y saludo de luces. */
+    enum class Trick(val seconds: Float) { SHOWCASE(18f), SALUTE(2.6f), DONUT(4.2f) }
 
-    /** Lanza un movimiento (vuelta de cámara si [kind] es null). Se ignora durante la entrada o si ya hay uno en curso. */
-    fun playTrick(kind: Trick? = null) { requestedTrick = kind ?: Trick.SHOWCASE }
+    /** Lanza un movimiento (giro de showroom si [kind] es null). Se ignora durante la entrada o si ya hay uno en curso. */
+    fun playTrick(kind: Trick? = null) {
+        requestedTrick = kind ?: (if (lastDoubleTap == Trick.SHOWCASE) Trick.DONUT else Trick.SHOWCASE).also { lastDoubleTap = it }
+    }
     @Volatile private var requestedTrick: Trick? = null
 
     /** Relámpago: destello de luz que se apaga en ~0.3 s. */
@@ -166,17 +175,41 @@ class HiluxScene(
         if (supported) loadModel(context)
     }
 
+    /**
+     * Arrastrar gira la camioneta sobre sí misma (la cámara y el paisaje quedan quietos: girar los dos a la vez
+     * se veía mal). Al soltar sigue girando un poco por inercia. Doble toque: giro completo de showroom.
+     */
     @SuppressLint("ClickableViewAccessibility")
     fun enableTouchOrbit() {
         val taps = GestureDetector(textureView.context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDoubleTap(e: MotionEvent): Boolean { playTrick(); return true }
         })
-        textureView.setOnTouchListener { v, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) endShowcase()   // el dedo manda
+        var lastX = 0f
+        var lastT = 0L
+        textureView.setOnTouchListener { _, e ->
             taps.onTouchEvent(e)
-            viewer.onTouch(v, e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { endShowcase(); dragging = true; yawVel = 0f; lastX = e.x; lastT = e.eventTime }
+                MotionEvent.ACTION_MOVE -> {
+                    val d = (e.x - lastX) * DRAG_DEG_PER_PX
+                    carYaw += d
+                    val dt = ((e.eventTime - lastT) / 1000f).coerceAtLeast(0.008f)
+                    yawVel = yawVel * 0.6f + (d / dt) * 0.4f
+                    lastX = e.x; lastT = e.eventTime
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    if (e.eventTime - lastT > 80) yawVel = 0f            // se detuvo antes de soltar
+                }
+            }
+            true
         }
     }
+
+    /** Giro propio de la camioneta (grados) y su velocidad por inercia. */
+    @Volatile private var carYaw = 0f
+    @Volatile private var yawVel = 0f
+    @Volatile private var dragging = false
 
     private var running = false
 
@@ -194,6 +227,7 @@ class HiluxScene(
         running = false
         choreographer.removeFrameCallback(this)
         endShowcase()
+        yawVel = 0f
     }
 
     fun destroy() {
@@ -215,6 +249,7 @@ class HiluxScene(
             trick = null; requestedTrick = null
             nextTrickAt = INTRO_SECONDS + 40f       // la primera vuelta llega pronto, luego cada pocos minutos
             lastLightsOn = lightsOn                 // al arrancar de noche no suena el relé (suena la intro)
+            skidPlayed = false; entrySkid = false; smokeLevel = 0f
             onIntroStart?.invoke()
         }
         if (lastNanos == 0L) lastNanos = frameTimeNanos
@@ -255,29 +290,29 @@ class HiluxScene(
      * a la vez). Bloom sobra (el brillo de los faros se dibuja en la interfaz), el SSAO casi no se nota sin piso 3D y el
      * FXAA es otra pasada completa: queda solo MSAA 4x, casi gratis en GPUs por mosaicos como Mali.
      */
-    private val minFrameNanos = if (quality == GraphicsQuality.BAJA) 40_000_000L else MIN_FRAME_NANOS   // BAJA: 20 fps
+    private val minFrameNanos = if (quality == Quality.BAJA) 40_000_000L else MIN_FRAME_NANOS   // BAJA: 20 fps
 
     private fun tuneForRadio() {
         val v = viewer.view
         v.antiAliasing = View.AntiAliasing.NONE
         v.multiSampleAntiAliasingOptions = v.multiSampleAntiAliasingOptions.apply {
-            enabled = true; sampleCount = if (quality == GraphicsQuality.BAJA) 2 else 4
+            enabled = true; sampleCount = if (quality == Quality.BAJA) 2 else 4
         }
         v.bloomOptions = v.bloomOptions.apply { enabled = false }
         v.ambientOcclusionOptions = v.ambientOcclusionOptions.apply { enabled = false }
         v.renderQuality = v.renderQuality.apply { hdrColorBuffer = View.QualityLevel.LOW }
         // Resolución interna: ALTA dinámica (baja hasta 70 % si un cuadro tarda); MEDIA 75 % y BAJA 60 % fijas.
         val (minS, maxS) = when (quality) {
-            GraphicsQuality.ALTA -> 0.7f to 1f
-            GraphicsQuality.MEDIA -> 0.75f to 0.75f
+            Quality.ALTA -> 0.7f to 1f
+            Quality.MEDIA -> 0.75f to 0.75f
             else -> 0.6f to 0.6f
         }
         v.dynamicResolutionOptions = v.dynamicResolutionOptions.apply {
             enabled = true; minScale = minS; maxScale = maxS; quality = View.QualityLevel.LOW
         }
-        v.setShadowingEnabled(quality == GraphicsQuality.ALTA)     // la sombra en el piso la dibuja la interfaz igual
+        v.setShadowingEnabled(quality == Quality.ALTA)     // la sombra en el piso la dibuja la interfaz igual
         viewer.renderer.setFrameRateOptions(Renderer.FrameRateOptions().apply {
-            interval = if (quality == GraphicsQuality.BAJA) 3f else 2f
+            interval = if (quality == Quality.BAJA) 3f else 2f
         })
     }
 
@@ -288,7 +323,7 @@ class HiluxScene(
         sig[n++] = ((wheelAngle + introRollDeg) % 360f) / 360f
         sig[n++] = cur.sun / 110_000f; sig[n++] = cur.ibl / 30_000f; sig[n++] = cur.roughness; sig[n++] = cur.lamps
         for (c in cur.sunColor) sig[n++] = c
-        sig[n++] = headLevel; sig[n++] = beamLevel; sig[n++] = flash; sig[n++] = iblScale
+        sig[n++] = headLevel; sig[n++] = beamLevel; sig[n++] = flash; sig[n++] = iblScale; sig[n++] = smokeLevel
         manipulator.getLookAt(eye, look, up)
         for (i in 0..2) { sig[n++] = eye[i]; sig[n++] = look[i] }
         sig[n++] = textureView.width.toFloat(); sig[n++] = textureView.height.toFloat()
@@ -307,7 +342,7 @@ class HiluxScene(
     // ---------------- Modelo ----------------
 
     private fun loadModel(context: Context) {
-        val file = quality.model(modelAsset).takeIf { f -> runCatching { context.assets.open(f).close() }.isSuccess } ?: modelAsset
+        val file = GraphicsQuality.model(quality, modelAsset).takeIf { f -> runCatching { context.assets.open(f).close() }.isSuccess } ?: modelAsset
         val bytes = context.assets.open(file).use { it.readBytes() }
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
         viewer.loadModelGlb(buffer)
@@ -432,7 +467,12 @@ class HiluxScene(
         val pz = ib * ib * P0Z + 2f * ib * b * P1Z
         val tx = 2f * ib * (P1X - P0X) + 2f * b * (0f - P1X)             // tangente = dirección de avance
         val tz = 2f * ib * (P1Z - P0Z) + 2f * b * (0f - P1Z)
-        val yaw = Math.toDegrees(atan2(-tz, tx).toDouble()).toFloat()   // frente +X girado hacia la tangente
+        // derrape al frenar: la cola se abre unos grados y vuelve (la nariz gira de más hacia la llegada)
+        // entra derrapando (de lado, con humo) y se endereza; vuelve a derrapar al frenar
+        val brake = smoothstep(0.5f, 1f, u)
+        val entry = 1f - smoothstep(0f, 0.35f, u)
+        val drift = DRIFT_DEG * (sin(PI.toFloat() * brake) + 1.4f * entry)
+        val yaw = Math.toDegrees(atan2(-tz, tx).toDouble()).toFloat() + drift   // frente +X girado hacia la tangente
         if (t == 0f || u <= 0f) { lastPx = px; lastPz = pz; introRollDeg = 0f }
         introRollDeg += sqrt((px - lastPx) * (px - lastPx) + (pz - lastPz) * (pz - lastPz)) /
             (PI.toFloat() * WHEEL_DIAMETER) * 360f
@@ -441,7 +481,19 @@ class HiluxScene(
         val brakeDip = if (after < 0f) -BRAKE_DIP * smoothstep(0.55f, 1f, u)   // nariz abajo al frenar
         else -BRAKE_DIP * exp(-after * 4f) * cos(after * 9f)                 // rebote amortiguado
 
+        // humo de las llantas mientras derrapa; se disipa al detenerse
+        val introSmoke = max(brake * (1f - 0.3f * brake), entry * 0.9f)
+        if (t > 0f && !entrySkid) { entrySkid = true; onSound?.invoke(Sfx.SKID) }
+        if (!skidPlayed && brake > 0.02f) { skidPlayed = true; onSound?.invoke(Sfx.SKID) }
+
         updateTrick(t, dt, u >= 1f)
+        smokeLevel = if (u < 1f) introSmoke else max(trickSmoke, smokeLevel - dt * 2.5f)
+        // giro propio: inercia al soltar el dedo (se frena sola en ~1 s)
+        if (!dragging && yawVel != 0f) {
+            carYaw += yawVel * dt
+            yawVel *= exp(-dt * 3.5f)
+            if (abs(yawVel) < 2f) yawVel = 0f
+        }
 
         val k = 1f - exp(-dt * 6f)  // suavizado
         // inclinación en pasos de 0.5°: el temblor del sensor del celular no obliga a redibujar sin parar
@@ -451,7 +503,12 @@ class HiluxScene(
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, px, 0f, pz)                // posición en el camino de entrada
         Matrix.translateM(root, 0, 0f, groundY, 0f)          // pivote en el suelo
-        Matrix.rotateM(root, 0, yaw, 0f, 1f, 0f)             // rumbo en la curva (0 al llegar)
+        Matrix.rotateM(root, 0, yaw + carYaw + tYaw, 0f, 1f, 0f)   // rumbo en la curva (0 al llegar) + giro de showroom
+        if (tDonut != 0f) {                                  // trompo: gira sobre el eje delantero, la cola barre
+            Matrix.translateM(root, 0, frontAxle, 0f, 0f)
+            Matrix.rotateM(root, 0, tDonut, 0f, 1f, 0f)
+            Matrix.translateM(root, 0, -frontAxle, 0f, 0f)
+        }
         Matrix.rotateM(root, 0, smoothPitch + brakeDip + tPitch, 0f, 0f, 1f)   // nariz arriba = +Z
         Matrix.rotateM(root, 0, smoothRoll, 1f, 0f, 0f)      // lado derecho abajo = +X
         Matrix.translateM(root, 0, 0f, -groundY, 0f)
@@ -467,23 +524,41 @@ class HiluxScene(
     private var trickT = 0f
     private var nextTrickAt = Float.MAX_VALUE
     private var tPitch = 0f
+    private var tYaw = 0f
+    private var tDonut = 0f
+    private var trickSmoke = 0f
+    private var entrySkid = false
+    private var lastDoubleTap: Trick = Trick.DONUT
+    /** Eje delantero respecto del centro de la camioneta (m, glTF x), pivote del trompo. */
+    private val frontAxle by lazy {
+        val f = wheels.take(2).map { it.second[12] }
+        if (f.isEmpty()) 1.5f else f.average().toFloat() - center[0]
+    }
     private var lampBoost = 0f
     private var showcaseGrab = false
-    private var showcaseStarted = false
-    private var grabX = 0
-    private var grabY = 0
+    private var skidPlayed = false
 
     private fun updateTrick(t: Float, dt: Float, introDone: Boolean) {
-        tPitch = 0f; lampBoost = 0f
+        tPitch = 0f; lampBoost = 0f; tYaw = 0f; tDonut = 0f; trickSmoke = 0f
         if (!introDone) return
         if (trick == null) {
             val req = requestedTrick
             val auto = t > nextTrickAt && speedKmh < 5f        // solo estacionado
             if (req != null || auto) {
                 // de noche, a veces saluda con las luces; si no, la cámara da una vuelta lenta
-                trick = req ?: if (lightsOn && Random.nextFloat() < 0.35f) Trick.SALUTE else Trick.SHOWCASE
-                requestedTrick = null; trickT = 0f; showcaseStarted = false
-                onSound?.invoke(if (trick == Trick.SALUTE) Sfx.SALUTE else Sfx.REV)
+                // automático: de noche a veces saluda; si no, giro de showroom y a veces un trompo con humo.
+                // Doble toque: alterna giro y trompo.
+                trick = req ?: when {
+                    lightsOn && Random.nextFloat() < 0.35f -> Trick.SALUTE
+                    Random.nextFloat() < 0.3f -> Trick.DONUT
+                    else -> Trick.SHOWCASE
+                }
+                requestedTrick = null; trickT = 0f; showcaseGrab = trick == Trick.SHOWCASE
+                when (trick) {
+                    Trick.SALUTE -> onSound?.invoke(Sfx.SALUTE)
+                    Trick.DONUT -> { onSound?.invoke(Sfx.REV); onSound?.invoke(Sfx.SKID) }
+                    else -> onSound?.invoke(Sfx.REV)
+                }
             } else return
         }
         val tr = trick ?: return
@@ -491,17 +566,14 @@ class HiluxScene(
         val p = (trickT / tr.seconds).coerceIn(0f, 1f)
         val pi = PI.toFloat()
         when (tr) {
-            Trick.SHOWCASE -> {                                // vuelta completa de cámara, como en un showroom
-                if (!showcaseStarted) {                        // primer cuadro: "agarra" la cámara
-                    showcaseStarted = true
-                    grabX = textureView.width / 2; grabY = textureView.height / 2
-                    manipulator.grabBegin(grabX, grabY, false)
-                    showcaseGrab = true
-                }
-                if (showcaseGrab) {
-                    val dx = (easeInOutSine(p) * 2f * pi / ORBIT_SPEED).toInt()
-                    manipulator.grabUpdate(grabX - dx, grabY)
-                } else trickT = tr.seconds                      // el usuario la interrumpió con el dedo
+            Trick.SHOWCASE -> {                                // la camioneta da una vuelta completa sobre sí misma
+                if (showcaseGrab) tYaw = 360f * easeInOutSine(p)
+                else trickT = tr.seconds                        // el usuario la interrumpió con el dedo
+            }
+            Trick.DONUT -> {                                   // trompo: una vuelta rápida con humo de las ruedas traseras
+                tDonut = 360f * easeInOutSine(p)
+                trickSmoke = sin(pi * p).coerceAtLeast(0f)
+                tPitch = 0.8f * sin(pi * p)                      // la cola se asienta al acelerar
             }
             Trick.SALUTE -> {                                  // dos cambios de luces y un cabeceo leve
                 val f = (p * 4f).toInt()
@@ -510,15 +582,17 @@ class HiluxScene(
             }
         }
         if (p >= 1f || trickT >= tr.seconds) {
-            endShowcase()
+            showcaseGrab = false; tYaw = 0f                    // 360° = la misma pose: sin salto
             trick = null
             nextTrickAt = t + 120f + Random.nextFloat() * 120f
         }
     }
 
+    /** El dedo interrumpe el giro de showroom: la camioneta queda donde iba. */
     private fun endShowcase() {
         if (showcaseGrab) {
-            runCatching { manipulator.grabEnd() }
+            carYaw = (carYaw + tYaw) % 360f
+            tYaw = 0f
             showcaseGrab = false
         }
     }
@@ -582,16 +656,27 @@ class HiluxScene(
         cameraYaw = atan2(fx * HOME_RIGHT[0] + fz * HOME_RIGHT[2], fx * HOME_FWD[0] + fz * HOME_FWD[2])
         cameraPitch = atan2(-fy, hor)
 
+        // luces: l = faro (extremo interior xyz, exterior xyz), stop (extremo A xyz, B xyz), en glTF con |z|
         val l = lamps
         val out = lampScreen
         for ((i, side) in listOf(-1f, 1f).withIndex()) {
-            val hz = l[2] * side
-            out[i * 3 + 2] = if (project(l[0], l[1], hz, out, i * 3)) facing(l[0], l[1], hz, 1f) else 0f
-            val tz = l[5] * side
-            out[6 + i * 3 + 2] = if (project(l[3], l[4], tz, out, 6 + i * 3)) facing(l[3], l[4], tz, -1f) else 0f
+            val hx = (l[0] + l[3]) / 2; val hy = (l[1] + l[4]) / 2; val hz = (l[2] + l[5]) / 2 * side
+            out[i * 3 + 2] = if (project(hx, hy, hz, out, i * 3)) facing(hx, hy, hz, 1f) else 0f
+            project(l[0], l[1], l[2] * side, out, 20 + i * 4)
+            project(l[3], l[4], l[5] * side, out, 20 + i * 4 + 2)
+            val tx = (l[6] + l[9]) / 2; val ty = (l[7] + l[10]) / 2; val tz = (l[8] + l[11]) / 2 * side
+            out[6 + i * 3 + 2] = if (project(tx, ty, tz, out, 6 + i * 3)) facing(tx, ty, tz, -1f) else 0f
+            project(l[6], l[7], l[8] * side, out, 28 + i * 4)
+            project(l[9], l[10], l[11] * side, out, 28 + i * 4 + 2)
             // haz: 7 m adelante, abriéndose hacia afuera, sobre el piso (y = 0 del modelo)
-            project(l[0] + 7f, 0f, hz * 2.2f - 1.3f, out, 12 + i * 4)
-            project(l[0] + 7f, 0f, hz * 2.2f + 1.3f, out, 12 + i * 4 + 2)
+            project(hx + 7f, 0f, hz * 2.2f - 1.3f, out, 12 + i * 4)
+            project(hx + 7f, 0f, hz * 2.2f + 1.3f, out, 12 + i * 4 + 2)
+        }
+        // ruedas: punto de contacto con el piso
+        val bottom = center[1] - half[1]
+        for ((k, w) in wheels.withIndex()) {
+            if (k >= 4) break
+            project(w.second[12], bottom, w.second[14], wheelScreen, k * 2)
         }
         updateShadows()
     }
@@ -820,14 +905,23 @@ class HiluxScene(
         private val HOME_RIGHT = floatArrayOf(-HOME_FWD[2], 0f, HOME_FWD[0])
         val HOME_PITCH = atan2(EYE[1] - TARGET[1], sqrt(EYE[0] * EYE[0] + EYE[2] * EYE[2]))
         private const val ORBIT_SPEED = 0.004f     // rad por px de arrastre
+        private const val DRAG_DEG_PER_PX = 0.3f   // giro de la camioneta al arrastrar
+        private const val DRIFT_DEG = 13f          // cuánto se abre la cola al derrapar en la llegada
 
         /**
-         * Luces de cada modelo en coordenadas glTF (m): faro x, y, |z| y stop x, y, |z|.
-         * Medidas sobre los vértices de los materiales Headlight/Taillight (tools/blender), con el faro llevado al frente del vidrio.
+         * Luces de cada modelo en coordenadas glTF (m, |z|): faro (extremo interior x, y, z; exterior x, y, z) y
+         * stop (extremo A x, y, z; B x, y, z). Medidas sobre los vértices de los materiales Headlight/Taillight
+         * (Blender), apenas por delante del vidrio. El faro de la 2026 es una franja diagonal delgada.
          */
         private val LAMPS = mapOf(
-            "models/hilux_2021.glb" to floatArrayOf(2.50f, 1.04f, 0.60f, -2.60f, 1.02f, 0.80f),
-            "models/hilux_2026.glb" to floatArrayOf(2.42f, 1.11f, 0.69f, -2.58f, 1.06f, 0.735f),
+            "models/hilux_2021.glb" to floatArrayOf(
+                2.45f, 1.04f, 0.51f, 2.28f, 1.045f, 0.73f,
+                -2.60f, 1.15f, 0.78f, -2.60f, 0.88f, 0.80f,
+            ),
+            "models/hilux_2026.glb" to floatArrayOf(
+                2.47f, 1.085f, 0.50f, 2.06f, 1.13f, 0.78f,
+                -2.61f, 1.20f, 0.50f, -2.40f, 1.17f, 0.81f,
+            ),
         )
 
         // Entrada

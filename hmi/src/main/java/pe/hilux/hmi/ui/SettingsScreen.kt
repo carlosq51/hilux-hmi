@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pe.hilux.hmi.GraphicsQuality
 import pe.hilux.hmi.IntroSound
+import pe.hilux.hmi.Quality
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.ui.theme.Hmi
 
@@ -41,8 +42,10 @@ import pe.hilux.hmi.ui.theme.Hmi
 fun SettingsScreen(onClose: () -> Unit) {
     val context = LocalContext.current
     BackHandler(onBack = onClose)
-    val current = remember { GraphicsQuality.load(context) }
-    var restarting by remember { mutableStateOf<GraphicsQuality?>(null) }
+    val current3d = remember { GraphicsQuality.load3d(context) }
+    val currentBg = remember { GraphicsQuality.loadBackground(context) }
+    val recommended = remember { GraphicsQuality.default(context) }
+    var restarting by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(Hmi.Background).padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -50,31 +53,14 @@ fun SettingsScreen(onClose: () -> Unit) {
             Text("✕", color = Hmi.Text, fontSize = 28.sp,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClose).padding(8.dp))
         }
-        Text("CALIDAD GRÁFICA", color = Hmi.TextDim, fontSize = 12.sp, letterSpacing = 3.sp, modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))
-        Row(Modifier.fillMaxWidth().height(170.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GraphicsQuality.entries.forEach { q ->
-                val on = q == current
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
-                        .background(if (on) Color(0x3329B6F6) else Hmi.Panel)
-                        .border(1.dp, if (on) Hmi.AccentCool else Color.Transparent, RoundedCornerShape(14.dp))
-                        .clickable(enabled = !on && restarting == null) {
-                            GraphicsQuality.save(context, q)
-                            restarting = q
-                            context.restartCurrentScreen()
-                        }
-                        .padding(14.dp),
-                ) {
-                    Text(q.label.uppercase(), color = if (on) Hmi.AccentCool else Hmi.Text, fontSize = 18.sp,
-                        fontWeight = FontWeight.Light, letterSpacing = 3.sp)
-                    if (q == GraphicsQuality.defaultFor(context)) Text("recomendada para este equipo", color = Hmi.TextDim, fontSize = 10.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text(q.detail, color = Hmi.TextDim, fontSize = 12.sp, lineHeight = 16.sp)
-                }
-            }
+        QualityRow("CALIDAD DEL 3D (CAMIONETA)", current3d, recommended, GraphicsQuality.details3d, restarting == null) { q ->
+            GraphicsQuality.save3d(context, q); restarting = "3D ${q.label}"; context.restartCurrentScreen()
+        }
+        QualityRow("CALIDAD DEL FONDO (PAISAJE)", currentBg, recommended, GraphicsQuality.detailsBg, restarting == null) { q ->
+            GraphicsQuality.saveBackground(context, q); restarting = "fondo ${q.label}"; context.restartCurrentScreen()
         }
         Text(
-            "Cambiar la calidad reinicia la pantalla. Si el radio va lento, prueba Cine o Baja.",
+            "Cambiar la calidad reinicia la pantalla. Si el radio va lento, baja primero el 3D (es lo que más gasta).",
             color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp),
         )
 
@@ -92,7 +78,7 @@ fun SettingsScreen(onClose: () -> Unit) {
     }
     restarting?.let {
         Box(Modifier.fillMaxSize().background(Color(0xCC05080C)), contentAlignment = Alignment.Center) {
-            Text("Cambiando a calidad ${it.label}…", color = Hmi.Text, fontSize = 16.sp, letterSpacing = 2.sp)
+            Text("Cambiando a $it…", color = Hmi.Text, fontSize = 16.sp, letterSpacing = 2.sp)
         }
     }
 }
@@ -102,4 +88,32 @@ private fun SettingButton(label: String, onClick: () -> Unit) {
     Text(label, color = Hmi.Text, fontSize = 15.sp,
         modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Hmi.Panel)
             .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp))
+}
+
+@Composable
+private fun QualityRow(
+    title: String, current: Quality, recommended: Quality, details: Map<Quality, String>, enabled: Boolean,
+    onPick: (Quality) -> Unit,
+) {
+    Text(title, color = Hmi.TextDim, fontSize = 12.sp, letterSpacing = 3.sp, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+    Row(Modifier.fillMaxWidth().height(118.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Quality.entries.forEach { q ->
+            val on = q == current
+            Column(
+                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                    .background(if (on) Color(0x3329B6F6) else Hmi.Panel)
+                    .border(1.dp, if (on) Hmi.AccentCool else Color.Transparent, RoundedCornerShape(14.dp))
+                    .clickable(enabled = !on && enabled) { onPick(q) }
+                    .padding(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(q.label.uppercase(), color = if (on) Hmi.AccentCool else Hmi.Text, fontSize = 16.sp,
+                        fontWeight = FontWeight.Light, letterSpacing = 3.sp)
+                    if (q == recommended) Text("  recomendada", color = Hmi.TextDim, fontSize = 10.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(details[q] ?: "", color = Hmi.TextDim, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
+    }
 }

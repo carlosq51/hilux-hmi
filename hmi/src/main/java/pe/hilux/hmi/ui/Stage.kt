@@ -16,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,8 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pe.hilux.hmi.GraphicsQuality
 import pe.hilux.hmi.IntroSound
-import pe.hilux.hmi.cine.CineLayer
-import pe.hilux.hmi.cine.CineLibrary
+import pe.hilux.hmi.Quality
 import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.restartCurrentScreen
 import pe.hilux.hmi.scene.HiluxScene
@@ -92,13 +90,10 @@ fun VehicleStage(
     val flash = remember { Animatable(0f) }
     val sceneryName = Scenery.nameFor(landscape)
 
-    // Calidad gráfica (Ajustes). En Cine, mientras no estén los videos de este paisaje, se ve el 3D en BAJA.
-    val quality = remember { GraphicsQuality.load(context) }
-    val cine = quality == GraphicsQuality.CINE && CineLibrary.available
-    val cineStatus by remember(model, sceneryName) { CineLibrary.status(model, sceneryName) }.collectAsState()
-    if (cine) LaunchedEffect(model, sceneryName) { CineLibrary.ensure(model, sceneryName) }
-    val cineReady = cine && cineStatus is CineLibrary.Status.Ready
-    val quality3d = if (quality == GraphicsQuality.CINE) GraphicsQuality.BAJA else quality
+    // Calidad gráfica (Ajustes): por separado para el fondo y para el 3D
+    val quality3d = remember { GraphicsQuality.load3d(context) }
+    val qualityBg = remember { GraphicsQuality.loadBackground(context) }
+    val show3d = quality3d != Quality.APAGADO
     remember { Sfx.load(context.applicationContext) }
     val speedNow by rememberUpdatedState(state.speedKmh)
 
@@ -138,11 +133,9 @@ fun VehicleStage(
     val clock = { frame.intValue }
 
     Box(modifier) {
-        PhotoBackdrop(sceneryName, ambience, { if (cineReady) 0f else camYaw }, { if (cineReady) HiluxScene.HOME_PITCH else camPitch }, Modifier.fillMaxSize())
+        PhotoBackdrop(sceneryName, ambience, { camYaw }, { camPitch }, Modifier.fillMaxSize(), qualityBg)
 
-        if (cineReady) {
-            CineLayer(model, sceneryName, ambience, revealed, state.speedKmh, Modifier.fillMaxSize())
-        } else {
+        if (show3d) {
 
             // Sombras en el piso (debajo del 3D): contacto bajo la camioneta + sombra del sol
             val shadows = remember { SoftShadows() }
@@ -206,7 +199,11 @@ fun VehicleStage(
                 }
             }
 
-            // Brillo de los faros y de las luces traseras encima del 3D (solo si miran a la cámara)
+            // Humo de las llantas al derrapar (llegada y trompo), encima del 3D
+            TireSmoke(scene, clock, ambience.night, Modifier.fillMaxSize())
+
+            // Brillo de los faros y de las luces traseras encima del 3D (solo si miran a la cámara). Sigue la forma
+            // real de cada luz en perspectiva (la franja del faro, el bloque del stop), no un círculo plano.
             Canvas(Modifier.fillMaxSize()) {
                 clock()
                 val s = scene ?: return@Canvas
@@ -216,15 +213,14 @@ fun VehicleStage(
                 for (i in 0..3) {
                     val vis = p[i * 3 + 2]
                     if (vis < 0.02f) continue
-                    val c = Offset(p[i * 3], p[i * 3 + 1])
                     val isHead = i < 2
                     // de día casi nada (el sol manda); de noche, halo de lente
                     val k = vis * if (isHead) (0.08f + 0.92f * night) * head.coerceAtMost(2.5f) else (0.15f + 0.85f * night)
                     if (k < 0.02f) continue
                     val col = if (isHead) Color(0xFFF4F7FF) else Color(0xFFFF1400)   // rojo LED de stop (~625 nm), sin azul
-                    val r = size.minDimension * (if (isHead) 0.045f else 0.03f) * (0.6f + 0.4f * k)
-                    drawCircle(Brush.radialGradient(listOf(col.copy(alpha = (0.5f * k).coerceAtMost(0.85f)), Color.Transparent), c, r), r, c)
-                    drawCircle(col.copy(alpha = (0.85f * k).coerceAtMost(1f)), r * 0.1f, c)
+                    val a = Offset(p[20 + i * 4], p[20 + i * 4 + 1])
+                    val b = Offset(p[20 + i * 4 + 2], p[20 + i * 4 + 3])
+                    drawLampGlow(a, b, col, k, size.minDimension * (if (isHead) 0.03f else 0.022f))
                 }
             }
         }
@@ -251,20 +247,6 @@ fun VehicleStage(
             }
         }
 
-        // Modo Cine: progreso de la descarga de los videos de este paisaje
-        if (cine && !cineReady) {
-            val msg = when (val st = cineStatus) {
-                is CineLibrary.Status.Downloading -> "Descargando modo Cine… ${(st.progress * 100).toInt()} %"
-                is CineLibrary.Status.Failed -> "Modo Cine: sin conexión, se reintenta al cambiar de paisaje"
-                else -> "Preparando modo Cine…"
-            }
-            Text(
-                msg, color = Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.sp,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = selectorBottom + 34.dp)
-                    .clip(RoundedCornerShape(10.dp)).background(Color(0x99080C12)).padding(horizontal = 12.dp, vertical = 5.dp),
-            )
-        }
-
         // Aviso mientras se reinicia
         switchingTo?.let { year ->
             Box(Modifier.fillMaxSize().background(Color(0xCC05080C)), contentAlignment = Alignment.Center) {
@@ -275,7 +257,7 @@ fun VehicleStage(
 
     // Arranca la animación de entrada cuando termina la bienvenida.
     LaunchedEffect(revealed, scene) {
-        if (!revealed || cineReady) return@LaunchedEffect          // en Cine suena con el video de llegada
+        if (!revealed) return@LaunchedEffect
         val s = scene
         if (s != null && s.supported) s.start(resetIntro = true)      // el sonido lo dispara la propia escena
         else IntroSound.play(context)                                  // sin 3D: suena igual con la bienvenida
@@ -330,5 +312,81 @@ private class SoftShadows {
         val r = blur.toInt()
         paint.maskFilter = if (r > 0) filters.getOrPut(r) { BlurMaskFilter(r.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
         scope.drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
+    }
+}
+
+/**
+ * Brillo de una luz con su forma: una cápsula difusa del extremo [a] al [b] (la luz proyectada en perspectiva),
+ * con un núcleo nítido sobre la mica. Al girar la camioneta se acorta, se alarga y se inclina como el faro real.
+ */
+private fun DrawScope.drawLampGlow(a: Offset, b: Offset, col: Color, k: Float, radius: Float) {
+    val len = (b - a).getDistance()
+    val r = radius * (0.6f + 0.4f * k)
+    val steps = (len / (r * 0.35f)).toInt().coerceIn(1, 10)
+    val alpha = (0.42f * k / kotlin.math.sqrt(steps.toFloat())).coerceAtMost(0.7f)
+    for (j in 0..steps) {
+        val c = a + (b - a) * (j / steps.toFloat())
+        drawCircle(Brush.radialGradient(listOf(col.copy(alpha = alpha), Color.Transparent), c, r), r, c)
+    }
+    drawLine(col.copy(alpha = (0.9f * k).coerceAtMost(1f)), a, b, strokeWidth = (r * 0.16f).coerceAtLeast(1.5f),
+        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+}
+
+private class Puff(var x: Float, var y: Float, var vx: Float, var vy: Float, var age: Float, val life: Float, val size: Float)
+
+/**
+ * Humo de las llantas: bocanadas que salen del contacto de cada rueda trasera (y algo de las delanteras), crecen,
+ * suben y se disipan. El tamaño sigue a la escala de la camioneta en pantalla (lejos, humo chico).
+ */
+@Composable
+private fun TireSmoke(scene: HiluxScene?, frame: () -> Int, night: Boolean, modifier: Modifier) {
+    val puffs = remember { ArrayList<Puff>() }
+    val tick = remember { mutableIntStateOf(0) }
+    val active = remember { mutableStateOf(false) }
+    LaunchedEffect(scene) {
+        val s = scene ?: return@LaunchedEffect
+        var last = 0L
+        var spawn = 0f
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+            last = now
+            val level = s.smokeLevel
+            if (level <= 0.01f && puffs.isEmpty()) { active.value = false; delay(120); last = 0L; continue }
+            active.value = true
+            val w = s.wheelScreen
+            val scale = kotlin.math.hypot(w[4] - w[0], w[5] - w[1]).coerceAtLeast(20f) / 260f   // largo entre ejes en px
+            spawn += dt * 36f * level
+            while (spawn >= 1f && puffs.size < 90) {
+                spawn -= 1f
+                val wheel = if (Random.nextFloat() < 0.8f) 2 + Random.nextInt(2) else Random.nextInt(2)
+                puffs += Puff(
+                    w[wheel * 2] + (Random.nextFloat() - 0.5f) * 14f * scale, w[wheel * 2 + 1] - 4f * scale,
+                    (Random.nextFloat() - 0.5f) * 90f * scale, -(20f + Random.nextFloat() * 40f) * scale,
+                    0f, 1.8f + Random.nextFloat() * 1.4f, (28f + Random.nextFloat() * 26f) * scale,
+                )
+            }
+            val it = puffs.iterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                p.age += dt
+                if (p.age >= p.life) { it.remove(); continue }
+                p.x += p.vx * dt; p.y += p.vy * dt
+                p.vx *= 0.97f; p.vy *= 0.985f
+            }
+            tick.intValue++
+        }
+    }
+    if (!active.value) return
+    Canvas(modifier) {
+        tick.intValue; frame()
+        val base = if (night) Color(0xFF9AA3AE) else Color(0xFFE4E4E2)
+        for (p in puffs) {
+            val f = p.age / p.life
+            val r = p.size * (0.5f + 2.2f * f)
+            val alpha = 0.32f * (1f - f) * (1f - f) * kotlin.math.min(1f, p.age * 6f)
+            val c = Offset(p.x, p.y)
+            drawCircle(Brush.radialGradient(listOf(base.copy(alpha = alpha), base.copy(alpha = alpha * 0.4f), Color.Transparent), c, r), r, c)
+        }
     }
 }

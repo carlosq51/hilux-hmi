@@ -21,7 +21,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import pe.hilux.hmi.Quality
 import pe.hilux.hmi.scene.HiluxScene
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import pe.hilux.hmi.scene.Scenery
 import pe.hilux.hmi.vehicle.Ambience
 import pe.hilux.hmi.vehicle.WeatherKind
@@ -43,8 +46,15 @@ fun PhotoBackdrop(
     yaw: () -> Float,
     pitch: () -> Float,
     modifier: Modifier = Modifier,
+    quality: Quality = Quality.ALTA,
 ) {
     val context = LocalContext.current
+    if (quality == Quality.APAGADO) {          // sin foto: degradado oscuro de estudio
+        Canvas(modifier) {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF1A222C), Color(0xFF0B0F14), Color(0xFF06080B))))
+        }
+        return
+    }
     val loaded by produceState<LoadedScenery?>(null, scenery) {
         val name = scenery ?: return@produceState
         value = withContext(Dispatchers.IO) {
@@ -53,6 +63,8 @@ fun PhotoBackdrop(
                 // Bitmap de hardware: la foto (5120 px, ~22 MB) vive solo en la memoria gráfica, sin una segunda copia en Java.
                 val opts = BitmapFactory.Options().apply {
                     if (android.os.Build.VERSION.SDK_INT >= 26) inPreferredConfig = android.graphics.Bitmap.Config.HARDWARE
+                    // MEDIA: mitad (un cuarto de memoria); BAJA: un cuarto de resolución
+                    inSampleSize = when (quality) { Quality.MEDIA -> 2; Quality.BAJA -> 4; else -> 1 }
                 }
                 val bmp = context.assets.open(info.image).use { BitmapFactory.decodeStream(it, null, opts) }
                     ?: context.assets.open(info.image).use { BitmapFactory.decodeStream(it) }
@@ -79,9 +91,11 @@ fun PhotoBackdrop(
             val info = sc.info
             val img = sc.image
             val f = (size.height / 2f) / (12f / HiluxScene.FOCAL_MM)          // focal en px (sensor de 24 mm)
-            val s = f / info.fp                                                // px de pantalla por px de la foto
-            val cx = info.width / 2f + yaw() * info.fp                         // columna de la foto en el centro
-            val cy = info.r0 + f * (tan(pitch()) - tan(Math.toRadians(info.pitchDeg.toDouble()).toFloat())) / s
+            val k = img.width / info.width.toFloat()                           // foto reducida (calidad media/baja)
+            val fp = info.fp * k
+            val s = f / fp                                                     // px de pantalla por px de la foto
+            val cx = img.width / 2f + yaw() * fp                               // columna de la foto en el centro
+            val cy = info.r0 * k + f * (tan(pitch()) - tan(Math.toRadians(info.pitchDeg.toDouble()).toFloat())) / s
             val srcW = size.width / s
             val srcH = (size.height / s).coerceAtMost(img.height.toFloat())
             val top = (cy - size.height / 2f / s).coerceIn(0f, img.height - srcH)

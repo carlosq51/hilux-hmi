@@ -4,6 +4,7 @@
   salute.wav   saludo: dos toques cortos de bocina + clic del relé, sincronizados con los destellos de faros
   lights.wav   clic del relé al encenderse los faros al anochecer
   thunder_near.wav / thunder_far.wav   trueno (cercano con chasquido / lejano, solo retumbo)
+  skid.wav     chirrido de llantas al derrapar y frenar en la llegada
 
 Uso: python fx_sounds.py [carpeta_salida] [grabación_acelerones.wav]
 """
@@ -137,6 +138,23 @@ def rev():
     return x * np.clip(t / 0.35, 0, 1) * np.clip((d - t) / 0.9, 0, 1) ** 1.2
 
 
+# ---------------- chirrido de llantas ----------------
+def skid():
+    """La goma resbala sobre el asfalto: un tono agudo inestable (stick-slip) dentro de ruido de fricción."""
+    d = 1.7
+    t = secs(d)
+    env = np.clip(t / 0.08, 0, 1) * np.clip((d - t) / 0.5, 0, 1) ** 1.5
+    env *= 1 - 0.35 * np.clip((t - 0.9) / 0.6, 0, 1)                         # baja al perder velocidad
+    wob = np.cumsum(rng.standard_normal(len(t))) ; wob = lowpass(wob / (np.max(np.abs(wob)) + 1e-9), 6)
+    f = 1350 - 220 * (t / d) + 160 * wob                                      # el tono baja al frenar y tiembla
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    tone = np.sin(ph) + 0.45 * np.sin(2 * ph + 0.3) + 0.2 * np.sin(3 * ph)
+    am = 0.7 + 0.3 * np.sin(2 * np.pi * 23 * t + 3 * wob)                     # vibración de la goma
+    noise = resonator(rng.standard_normal(len(t)), 1700, 2.5) * 3 + highpass(rng.standard_normal(len(t)), 3000) * 0.15
+    x = (tone * am * 0.8 + noise * 0.5) * env
+    return lowpass(x, 6000)
+
+
 os.makedirs(OUT, exist_ok=True)
 save("lights.wav", place(0.25, [(0.0, relay_click(True), 1.0), (0.03, relay_click(False), 0.35)]), 0.6)
 # saludo (2.6 s en la app): destellos en 0–0.65 s y 1.3–1.61 s
@@ -149,3 +167,4 @@ save("salute.wav", place(2.2, [
 save("thunder_near.wav", thunder(True), 0.9)
 save("thunder_far.wav", thunder(False), 0.7)
 save("rev.wav", rev(), 0.8)
+save("skid.wav", skid(), 0.7)
