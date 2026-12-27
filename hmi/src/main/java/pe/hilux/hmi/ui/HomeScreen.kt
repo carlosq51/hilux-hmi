@@ -113,11 +113,13 @@ fun HomeScreen(
                 // aquí se ve la camioneta (los toques pasan a la vista 3D); abajo, la barra de música
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                     // primero se elige la fuente (Radio | Spotify); debajo, su tarjeta
+                    // el selector va dentro de la tarjeta (abajo a la derecha) para no tapar la camioneta
+                    val switch: @Composable () -> Unit = { SourceSwitch(musicSource, onPickSource) }
                     Column(Modifier.fillMaxWidth()) {
-                        SourceSwitch(musicSource, onPickSource, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                         if (musicSource == MusicSource.RADIO) {
-                            RadioBar(onOpen = onOpenRadio, modifier = Modifier.fillMaxWidth())
+                            RadioBar(onOpen = onOpenRadio, modifier = Modifier.fillMaxWidth(), trailing = switch)
                         } else MediaBar(
+                            trailing = switch,
                             now = nowPlaying, onCommand = onMediaCommand, hint = mediaHint,
                             onOpenPlayer = {
                                 val pkg = nowPlaying?.takeIf { !it.fromPhone }?.packageName

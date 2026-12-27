@@ -76,6 +76,7 @@ fun MediaBar(
     onOpenPlayer: () -> Unit,
     hint: String?,
     modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     // reloj de medio segundo solo mientras suena: la onda se va dibujando
@@ -131,6 +132,8 @@ fun MediaBar(
                 }
                 Spacer(Modifier.weight(1f))
                 RoundButton(Icons.Rounded.Mic, 40) { context.launchAssistant() }
+                Spacer(Modifier.width(10.dp))
+                trailing()
             }
         }
     }

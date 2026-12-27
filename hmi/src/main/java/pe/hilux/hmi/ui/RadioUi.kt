@@ -97,7 +97,7 @@ fun SourceSwitch(current: MusicSource, onPick: (MusicSource) -> Unit, modifier: 
                 s.label, color = if (on) Color(0xFF0B1620) else Hmi.Text, fontSize = 13.sp,
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.clip(RoundedCornerShape(17.dp)).background(if (on) Color(0xFFEEF2F6) else Color.Transparent)
-                    .clickable { onPick(s) }.padding(horizontal = 18.dp, vertical = 8.dp),
+                    .clickable { onPick(s) }.padding(horizontal = 14.dp, vertical = 9.dp),
             )
         }
     }
@@ -172,45 +172,46 @@ private fun Context.openStockRadio() = runCatching {
 
 /** Tarjeta de radio del inicio: mismo tamaño que la de Spotify. Tocarla abre la pantalla de radio. */
 @Composable
-fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
     val tuner = remember { Radio.tuner(ctx) }
     val stations = remember { Radio.stations(ctx) }
     val s by tuner.state.collectAsStateWithLifecycle()
     val favs by stations.favorites.collectAsStateWithLifecycle()
 
-    GlassPanel(modifier.height(150.dp)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    // más baja que la de Spotify (sin escala) para tapar menos la camioneta.
+    // Arriba: emisora · controles · frecuencia. Abajo: favoritas y el selector Radio | Spotify.
+    GlassPanel(modifier.height(120.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(Modifier.fillMaxWidth().weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
-                StationTile(s.band, s.khz, s.name, 52.dp)
+                StationTile(s.band, s.khz, s.name, 46.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(s.name ?: "Radio ${s.band.name}", color = Hmi.Text, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (s.muted) "En pausa" else s.rds ?: if (s.linked) "${s.band.name}${if (s.stereo) " · Estéreo" else ""}" else "Vista previa · toca para abrir la radio",
-                        color = Hmi.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                    val sub = if (s.muted) "En pausa" else s.rds ?: if (s.linked && s.stereo) "Estéreo" else null
+                    if (sub != null) Text(sub, color = Hmi.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                Spacer(Modifier.width(8.dp))
+                CircleIcon(Icons.Rounded.SkipPrevious, 48.dp, "Emisora anterior") { tuner.seek(false) }
+                Spacer(Modifier.width(8.dp))
+                // pausa / play (en radio en vivo, pausar = silenciar), píldora como la de Spotify
+                Box(
+                    Modifier.width(72.dp).height(46.dp).clip(RoundedCornerShape(23.dp))
+                        .background(tileColor(stations.colorIndex(s.band, s.khz), s.band, s.khz))
+                        .clickable(onClickLabel = if (s.muted) "Reproducir" else "Pausar") { tuner.toggleMute() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (s.muted) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, tint = Color(0xFF0B1620), modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                CircleIcon(Icons.Rounded.SkipNext, 48.dp, "Emisora siguiente") { tuner.seek(true) }
+                Spacer(Modifier.width(20.dp))
                 Text(s.band.format(s.khz), color = Hmi.Text, fontSize = 34.sp, fontWeight = FontWeight.Light)
                 Spacer(Modifier.width(4.dp))
                 Text(s.band.unit, color = Hmi.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
-            BandScale(s, favs, Modifier.fillMaxWidth().height(14.dp))
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // pausa / play (en radio en vivo, pausar = silenciar), píldora como la de Spotify
-                Box(
-                    Modifier.width(64.dp).height(38.dp).clip(RoundedCornerShape(19.dp)).background(tileColor(Radio.stations(ctx).colorIndex(s.band, s.khz), s.band, s.khz))
-                        .clickable(onClickLabel = if (s.muted) "Reproducir" else "Pausar") { tuner.toggleMute() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (s.muted) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, tint = Color(0xFF0B1620), modifier = Modifier.size(22.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                CircleIcon(Icons.Rounded.SkipPrevious, 40.dp, "Emisora anterior") { tuner.seek(false) }
-                Spacer(Modifier.width(6.dp))
-                CircleIcon(Icons.Rounded.SkipNext, 40.dp, "Emisora siguiente") { tuner.seek(true) }
-                Spacer(Modifier.width(10.dp))
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(favs, key = { it.key }) { f ->
                         val on = f.band == s.band && f.khz == s.khz
@@ -223,6 +224,8 @@ fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+                Spacer(Modifier.width(10.dp))
+                trailing()
             }
         }
     }
