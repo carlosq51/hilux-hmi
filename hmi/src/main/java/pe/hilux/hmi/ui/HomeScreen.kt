@@ -86,6 +86,9 @@ fun HomeScreen(
     nowPlaying: NowPlaying? = null,
     mediaHint: String? = null,
     onMediaCommand: (NowPlaying, MediaCommand) -> Unit = { _, _ -> },
+    musicSource: MusicSource = MusicSource.SPOTIFY,
+    onPickSource: (MusicSource) -> Unit = { },
+    onOpenRadio: () -> Unit = { },
 ) {
     val context = LocalContext.current
     Box(
@@ -109,16 +112,22 @@ fun HomeScreen(
                 DriveColumn(state, Modifier.width(270.dp).fillMaxHeight())
                 // aquí se ve la camioneta (los toques pasan a la vista 3D); abajo, la barra de música
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                    MediaBar(
-                        now = nowPlaying, onCommand = onMediaCommand, hint = mediaHint,
-                        onOpenPlayer = {
-                            val pkg = nowPlaying?.takeIf { !it.fromPhone }?.packageName
-                            val opened = pkg != null && context.packageManager.getLaunchIntentForPackage(pkg)
-                                ?.let { context.launchFirst(listOf(it)) } == true
-                            if (!opened && !context.launchFirst(Apps.androidAuto)) context.launchFirst(Apps.music)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    // primero se elige la fuente (Radio | Spotify); debajo, su tarjeta
+                    Column(Modifier.fillMaxWidth()) {
+                        SourceSwitch(musicSource, onPickSource, Modifier.padding(bottom = 8.dp))
+                        if (musicSource == MusicSource.RADIO) {
+                            RadioBar(onOpen = onOpenRadio, modifier = Modifier.fillMaxWidth())
+                        } else MediaBar(
+                            now = nowPlaying, onCommand = onMediaCommand, hint = mediaHint,
+                            onOpenPlayer = {
+                                val pkg = nowPlaying?.takeIf { !it.fromPhone }?.packageName
+                                val opened = pkg != null && context.packageManager.getLaunchIntentForPackage(pkg)
+                                    ?.let { context.launchFirst(listOf(it)) } == true
+                                if (!opened && !context.launchFirst(Apps.androidAuto)) context.launchFirst(Apps.music)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 OffroadColumn(state, Modifier.width(270.dp).fillMaxHeight())
             }

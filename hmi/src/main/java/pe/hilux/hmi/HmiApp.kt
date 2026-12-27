@@ -88,6 +88,9 @@ fun HmiApp(
     var showDrawer by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showRadio by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    var musicSource by remember { mutableStateOf(pe.hilux.hmi.ui.MusicSourcePref.load(ctx)) }
 
     // Música: la del radio (si tiene permiso) o la del celular por Hilux Link (Spotify en Android Auto)
     val appCtx = LocalContext.current.applicationContext
@@ -134,8 +137,12 @@ fun HmiApp(
             nowPlaying = nowPlaying,
             mediaHint = mediaHint,
             onMediaCommand = { n, c -> if (n.fromPhone) pe.hilux.hmi.media.PhoneMedia.send(c) else localMedia.command(c) },
+            musicSource = musicSource,
+            onPickSource = { musicSource = it; pe.hilux.hmi.ui.MusicSourcePref.save(ctx, it) },
+            onOpenRadio = { showRadio = true },
         )
 
+        if (showRadio) pe.hilux.hmi.ui.RadioScreen(onClose = { showRadio = false })
         if (showDiag) DiagnosticsScreen(updater, appVersion, onClose = { showDiag = false })
         if (showSettings) pe.hilux.hmi.ui.SettingsScreen(onClose = { showSettings = false })
 
