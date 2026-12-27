@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import org.json.JSONObject
+import pe.hilux.hmi.media.PhoneMedia
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -35,10 +36,13 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(gateway, PORT), 2000)
                     socket.soTimeout = 3000 // si el celular deja de enviar, se reconecta
+                    socket.tcpNoDelay = true
                     val reader = socket.getInputStream().bufferedReader()
+                    PhoneMedia.output = socket.getOutputStream()      // botones de música hacia el celular
                     while (currentCoroutineContext().isActive) {
                         val line = reader.readLine() ?: break
                         val json = JSONObject(line)
+                        if (json.optString("t") == "media") { PhoneMedia.receive(json); continue }
                         emit(
                             PhoneReading(
                                 connected = true,
@@ -50,6 +54,7 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
                 }
             } catch (_: Exception) {
             }
+            PhoneMedia.disconnected()
             emit(PhoneReading())
             delay(2000)
         }

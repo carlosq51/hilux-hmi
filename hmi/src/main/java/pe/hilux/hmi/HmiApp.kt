@@ -89,6 +89,23 @@ fun HmiApp(
     var showDiag by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
+    // Música: la del radio (si tiene permiso) o la del celular por Hilux Link (Spotify en Android Auto)
+    val appCtx = LocalContext.current.applicationContext
+    val localMedia = remember { pe.hilux.hmi.media.MediaSessions(appCtx) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { localMedia.start(); onPauseOrDispose { } }
+    val local by localMedia.now.collectAsStateWithLifecycle()
+    val fromPhone by pe.hilux.hmi.media.PhoneMedia.now.collectAsStateWithLifecycle()
+    val nowPlaying = when {
+        local?.playing == true -> local
+        fromPhone?.playing == true -> fromPhone
+        else -> local ?: fromPhone
+    }
+    val mediaHint = when {
+        nowPlaying != null -> null
+        state.phoneConnected -> "Pon música en tu celular"
+        else -> "Activa \"Mostrar mi música\" en Hilux Link"
+    }
+
     // Actualización automática: revisa GitHub al arrancar (con margen para que el WiFi conecte)
     // y luego cada hora. Si hay versión nueva, la descarga e instala sola, pero solo con el auto
     // detenido y si Android ya dio el permiso de instalar (para no abrir Ajustes manejando).
@@ -114,6 +131,9 @@ fun HmiApp(
             onOpenDrawer = { showDrawer = true },
             onOpenDiagnostics = { showDiag = true },
             onOpenSettings = { showSettings = true },
+            nowPlaying = nowPlaying,
+            mediaHint = mediaHint,
+            onMediaCommand = { n, c -> if (n.fromPhone) pe.hilux.hmi.media.PhoneMedia.send(c) else localMedia.command(c) },
         )
 
         if (showDiag) DiagnosticsScreen(updater, appVersion, onClose = { showDiag = false })

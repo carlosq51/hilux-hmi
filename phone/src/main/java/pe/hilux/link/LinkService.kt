@@ -18,6 +18,11 @@ import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+import pe.hilux.hmi.media.MediaCommand
+import pe.hilux.hmi.media.MediaSessions
+import pe.hilux.hmi.media.NowPlaying
+import pe.hilux.hmi.media.PhoneMedia
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -50,6 +55,9 @@ class LinkService : Service(), SensorEventListener {
     private var gravity = V3(0f, 0f, 9.81f)
     private var haveGravity = false
     private var tilt: TiltCalculator? = null
+    /** Música del celular (Spotify en Android Auto, etc.): se manda al radio y el radio manda los botones. */
+    private var media: MediaSessions? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -77,6 +85,7 @@ class LinkService : Service(), SensorEventListener {
         val sensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
 
+        media = MediaSessions(this).also { it.start() }
         thread(name = "link-accept") { acceptLoop() }
         thread(name = "link-send") { sendLoop() }
         publish()
@@ -86,6 +95,7 @@ class LinkService : Service(), SensorEventListener {
     override fun onDestroy() {
         running = false
         sensors.unregisterListener(this)
+        media?.stop()
         runCatching { server?.close() }
         clients.forEach { runCatching { it.first.close() } }
         clients.clear()
@@ -124,7 +134,10 @@ class LinkService : Service(), SensorEventListener {
                 while (running) {
                     val socket = ss.accept()
                     socket.tcpNoDelay = true
-                    clients += socket to socket.getOutputStream()
+                    val client = socket to socket.getOutputStream()
+                    clients += client
+                    write(client, PhoneMedia.encode(media?.now?.value, withArt = true).toByteArray())   // lo que suena, con carátula
+                    thread(name = "link-cmd") { readCommands(socket) }
                     publish()
                 }
             }
@@ -132,20 +145,49 @@ class LinkService : Service(), SensorEventListener {
         }
     }
 
+    /** Botones de música que manda el radio: {"cmd":"NEXT"} → a la app que está sonando en el celular. */
+    private fun readCommands(socket: Socket) {
+        runCatching {
+            val reader = socket.getInputStream().bufferedReader()
+            while (running) {
+                val line = reader.readLine() ?: break
+                val cmd = runCatching { MediaCommand.valueOf(JSONObject(line).optString("cmd")) }.getOrNull() ?: continue
+                main.post {
+                    // si se dio el permiso después de iniciar, empieza a leer ahora
+                    media?.start()
+                    media?.command(cmd)
+                }
+            }
+        }
+    }
+
+    private fun write(client: Pair<Socket, OutputStream>, bytes: ByteArray) {
+        try {
+            synchronized(client.second) { client.second.write(bytes); client.second.flush() }
+        } catch (_: Exception) {
+            runCatching { client.first.close() }
+            clients.remove(client)
+        }
+    }
+
+    private var lastMedia: NowPlaying? = null
+    private var lastArtKey = 0
+
     private fun sendLoop() {
         var tick = 0
         while (running) {
             val (pitch, roll) = currentAngles()
             val line = String.format(Locale.US, "{\"v\":1,\"pitch\":%.2f,\"roll\":%.2f}\n", pitch, roll).toByteArray()
-            for (client in clients) {
-                try {
-                    client.second.write(line)
-                    client.second.flush()
-                } catch (_: Exception) {
-                    runCatching { client.first.close() }
-                    clients.remove(client)
-                }
+            for (client in clients) write(client, line)
+            // música: al cambiar algo (con carátula si cambió la canción) y cada 2 s para corregir la posición
+            val now = media?.now?.value
+            if (now !== lastMedia || tick % 40 == 0) {
+                val key = now?.let { PhoneMedia.artKey(it) } ?: 0
+                val bytes = PhoneMedia.encode(now, withArt = key != lastArtKey).toByteArray()
+                lastArtKey = key; lastMedia = now
+                for (client in clients) write(client, bytes)
             }
+            if (tick % 100 == 0) main.post { media?.start() }        // por si el permiso se dio con el enlace activo
             if (tick++ % 4 == 0) publish()  // la pantalla del celular se actualiza a 5 Hz
             Thread.sleep(50)
         }

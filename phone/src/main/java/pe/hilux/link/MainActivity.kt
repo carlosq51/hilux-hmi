@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -94,6 +95,19 @@ private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit
         OutlinedButton(onClick = onPreview, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
             Text("Ver la interfaz del radio", color = Cool)
         }
+        // Música en el radio: Android exige "acceso a notificaciones" para leer Spotify
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var musicOk by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(pe.hilux.hmi.media.MediaSessions(context).hasAccess()) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+            musicOk = pe.hilux.hmi.media.MediaSessions(context).hasAccess(); onPauseOrDispose { }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (!musicOk) OutlinedButton(
+            onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
+        ) {
+            Text("Mostrar mi música en el radio (permitir)", color = Cool)
+        } else Text("♪ Tu música se muestra en el radio", color = Ok, fontSize = 13.sp)
         Spacer(Modifier.weight(1f))
         UpdateCard(updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
         Spacer(Modifier.height(20.dp))

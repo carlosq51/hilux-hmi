@@ -67,6 +67,8 @@ import kotlinx.coroutines.delay
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.hmi.vehicle.DataOrigin
 import pe.hilux.hmi.vehicle.VehicleState
+import pe.hilux.hmi.media.MediaCommand
+import pe.hilux.hmi.media.NowPlaying
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +83,9 @@ fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenSettings: () -> Unit = { },
+    nowPlaying: NowPlaying? = null,
+    mediaHint: String? = null,
+    onMediaCommand: (NowPlaying, MediaCommand) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     Box(
@@ -89,7 +94,7 @@ fun HomeScreen(
         // Estilo Jetour: la Hilux en su paisaje real ocupa toda la pantalla; los paneles flotan encima
         VehicleStage(
             state, revealed, weather.ambience, weather.landscape ?: Landscape.HILLS,
-            selectorBottom = 112.dp, modifier = Modifier.fillMaxSize(),
+            selectorBottom = 200.dp, modifier = Modifier.fillMaxSize(),
         )
         // velos arriba y abajo para que se lean la barra y el dock sobre cielos claros
         Canvas(Modifier.fillMaxSize()) {
@@ -102,7 +107,19 @@ fun HomeScreen(
             Spacer(Modifier.height(10.dp))
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 DriveColumn(state, Modifier.width(270.dp).fillMaxHeight())
-                Spacer(Modifier.weight(1f))      // aquí se ve la camioneta (los toques pasan a la vista 3D)
+                // aquí se ve la camioneta (los toques pasan a la vista 3D); abajo, la barra de música
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                    MediaBar(
+                        now = nowPlaying, onCommand = onMediaCommand, hint = mediaHint,
+                        onOpenPlayer = {
+                            val pkg = nowPlaying?.takeIf { !it.fromPhone }?.packageName
+                            val opened = pkg != null && context.packageManager.getLaunchIntentForPackage(pkg)
+                                ?.let { context.launchFirst(listOf(it)) } == true
+                            if (!opened && !context.launchFirst(Apps.androidAuto)) context.launchFirst(Apps.music)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 OffroadColumn(state, Modifier.width(270.dp).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))

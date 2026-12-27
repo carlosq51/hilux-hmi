@@ -71,6 +71,9 @@ fun SettingsScreen(onClose: () -> Unit) {
                 IntroSound.setEnabled(context, sound)
                 if (sound) IntroSound.play(context)
             }
+            SettingButton("Música del radio: permitir") {
+                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
             SettingButton("Ajustes de Android") {
                 runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
