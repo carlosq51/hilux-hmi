@@ -229,7 +229,7 @@ fun VehicleStage(
 
         // Selector de modelo: 2021 | 2026
         Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = selectorBottom)
+            Modifier.align(Alignment.TopCenter).padding(top = 62.dp)      // arriba: abajo va la música
                 .clip(RoundedCornerShape(10.dp)).background(Color(0x66080C12)).padding(3.dp),
         ) {
             HiluxScene.MODELS.keys.forEach { year ->

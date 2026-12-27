@@ -50,6 +50,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.sin
 import pe.hilux.hmi.media.MediaCommand
 import pe.hilux.hmi.media.NowPlaying
 import pe.hilux.hmi.ui.theme.Hmi
@@ -68,59 +78,71 @@ fun MediaBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    // reloj de 1 s solo mientras suena (la barra de avance)
+    // reloj de medio segundo solo mientras suena: la onda se va dibujando
     var tick by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(now?.playing, now?.positionAt) {
-        while (now?.playing == true) { tick = android.os.SystemClock.elapsedRealtime(); delay(1000) }
+        while (now?.playing == true) { tick = android.os.SystemClock.elapsedRealtime(); delay(500) }
         tick = android.os.SystemClock.elapsedRealtime()
     }
+    // tinte del botón de pausa: el color de la carátula, aclarado (como Android Auto)
+    val tint = remember(now?.art) { now?.art?.let { averageColor(it) } ?: Color(0xFF9EC9E8) }
 
-    GlassPanel(modifier.height(74.dp)) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            // carátula + textos: tocar abre el reproductor
-            Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onOpenPlayer), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
-                    Crossfade(now?.art, label = "art") { art ->
-                        if (art != null) Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else Icon(Icons.Rounded.MusicNote, null, tint = Hmi.TextDim, modifier = Modifier.size(26.dp))
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
+    GlassPanel(modifier.height(150.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            // canción y artista a la izquierda, carátula a la derecha (tocar abre el reproductor)
+            Row(Modifier.fillMaxWidth().weight(1f).clickable(onClick = onOpenPlayer), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(now?.title ?: "Sin música", color = Hmi.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(now?.title ?: "Sin música", color = Hmi.Text, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         now?.artist?.takeIf { it.isNotBlank() } ?: hint ?: "Toca para abrir la música",
-                        color = Hmi.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = Hmi.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    if (now != null && now.durationMs > 0) {
-                        val pos = now.positionNow(tick)
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Canvas(Modifier.weight(1f).height(3.dp)) {
-                                val f = (pos.toFloat() / now.durationMs).coerceIn(0f, 1f)
-                                drawRoundRect(Color(0x33FFFFFF), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f))
-                                drawRoundRect(Hmi.AccentCool, size = size.copy(width = size.width * f),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f))
-                            }
-                            Text("  ${clock(pos)} / ${clock(now.durationMs)}", color = Hmi.TextDim, fontSize = 10.sp)
-                        }
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(60.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
+                    Crossfade(now?.art, label = "art") { art ->
+                        if (art != null) Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else Icon(Icons.Rounded.MusicNote, null, tint = Hmi.TextDim, modifier = Modifier.size(28.dp))
                     }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            if (now != null) {
-                RoundButton(Icons.Rounded.SkipPrevious, 44) { onCommand(now, MediaCommand.PREVIOUS) }
-                RoundButton(if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, 52, filled = true) {
-                    onCommand(now, MediaCommand.PLAY_PAUSE)
+            // tiempo arriba a la derecha y la onda a todo lo ancho
+            if (now != null && now.durationMs > 0) {
+                val pos = now.positionNow(tick)
+                Text("${clock(pos)} / ${clock(now.durationMs)}", color = Hmi.TextDim, fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.End))
+                WavyProgress(pos.toFloat() / now.durationMs, Modifier.fillMaxWidth().height(14.dp))
+            } else Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
+            // pausa (píldora teñida), anterior, siguiente; a la derecha el asistente de Google
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (now != null) {
+                    Box(
+                        Modifier.width(64.dp).height(38.dp).clip(RoundedCornerShape(19.dp)).background(tint)
+                            .clickable { onCommand(now, MediaCommand.PLAY_PAUSE) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+                            tint = Color(0xFF0B1620), modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    RoundButton(Icons.Rounded.SkipPrevious, 40) { onCommand(now, MediaCommand.PREVIOUS) }
+                    RoundButton(Icons.Rounded.SkipNext, 40) { onCommand(now, MediaCommand.NEXT) }
                 }
-                RoundButton(Icons.Rounded.SkipNext, 44) { onCommand(now, MediaCommand.NEXT) }
+                Spacer(Modifier.weight(1f))
+                RoundButton(Icons.Rounded.Mic, 40) { context.launchAssistant() }
             }
-            // separador y asistente de Google
-            Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(36.dp).background(Color(0x22FFFFFF)))
-            RoundButton(Icons.Rounded.Mic, 48) { context.launchAssistant() }
         }
     }
 }
+
+/** Color medio de la carátula, aclarado para el botón (como el tinte de Android Auto). */
+private fun averageColor(b: android.graphics.Bitmap): Color = runCatching {
+    val src = if (b.config == android.graphics.Bitmap.Config.HARDWARE) b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else b
+    val px = android.graphics.Bitmap.createScaledBitmap(src, 1, 1, true).getPixel(0, 0)
+    val c = Color(px)
+    Color(0.45f + 0.55f * c.red, 0.45f + 0.55f * c.green, 0.45f + 0.55f * c.blue)
+}.getOrDefault(Color(0xFF9EC9E8))
 
 @Composable
 private fun RoundButton(icon: ImageVector, sizeDp: Int, filled: Boolean = false, onClick: () -> Unit) {
@@ -131,6 +153,35 @@ private fun RoundButton(icon: ImageVector, sizeDp: Int, filled: Boolean = false,
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, null, tint = if (filled) Color(0xFF06090D) else Hmi.Text, modifier = Modifier.size((sizeDp * 0.58f).dp))
+    }
+}
+
+/**
+ * Barra de avance como Spotify en Android Auto: lo escuchado es una onda blanca quieta que se va dibujando a medida
+ * que avanza la canción; lo que falta, una línea fina recta. Termina en una marca vertical.
+ */
+@Composable
+private fun WavyProgress(fraction: Float, modifier: Modifier) {
+    val path = remember { Path() }
+    Canvas(modifier) {
+        val f = fraction.coerceIn(0f, 1f)
+        val cy = size.height / 2
+        val x1 = size.width * f
+        val waveLen = 22.dp.toPx()
+        val a = 3.dp.toPx()
+        drawLine(Color(0x66FFFFFF), Offset(x1, cy), Offset(size.width, cy), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        path.reset()
+        path.moveTo(0f, cy)
+        var x = 0f
+        val step = 1.5.dp.toPx()
+        while (x < x1) {
+            x = minOf(x + step, x1)
+            path.lineTo(x, cy - a * sin(2f * PI.toFloat() * x / waveLen))
+        }
+        drawPath(path, Color.White, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+        drawRoundRect(Color.White, topLeft = Offset(x1 - 1.5.dp.toPx(), cy - 7.dp.toPx()),
+            size = androidx.compose.ui.geometry.Size(3.dp.toPx(), 14.dp.toPx()),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
     }
 }
 
