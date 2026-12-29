@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pe.hilux.hmi.ui.theme.Hmi
 import pe.hilux.update.UpdateCard
@@ -69,6 +70,42 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
                 sound = !sound
                 pe.hilux.hmi.IntroSound.setEnabled(context, sound)
                 if (sound) pe.hilux.hmi.IntroSound.play(context)
+            }
+        }
+        // Analizador de la radio de fábrica (solo lectura): el resultado reemplaza el informe de abajo
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var analyzing by remember { mutableStateOf<String?>(null) }
+            var analysis by remember { mutableStateOf<String?>(null) }
+            var uploaded by remember { mutableStateOf<String?>(null) }
+            ActionButton(analyzing ?: "Analizar radio de fábrica") {
+                if (analyzing != null) return@ActionButton
+                analyzing = "Analizando…"
+                scope.launch {
+                    val text = pe.hilux.hmi.radio.RadioAnalyzer.run(context) { analyzing = it }
+                    runCatching { File(context.getExternalFilesDir(null), "analisis_radio.txt").writeText(text) }
+                    analysis = text; report = text
+                    // se sube solo a internet: no depende de Hilux Link (solo de que el radio tenga internet)
+                    analyzing = "Subiendo…"
+                    uploaded = pe.hilux.hmi.radio.ReportUpload.upload(text).fold(
+                        { codes -> "CÓDIGO: " + codes.joinToString("  ·  ") },
+                        { e -> "No se pudo subir (${e.message}). Revisa el internet del radio y vuelve a analizar." },
+                    )
+                    analyzing = null
+                }
+            }
+            analysis?.let { text ->
+                ActionButton("Enviar al celular (Hilux Link)") {
+                    val ok = pe.hilux.hmi.media.PhoneMedia.sendReport(text)
+                    Toast.makeText(context, if (ok) "Enviado: ábrelo en Hilux Link y toca Compartir" else "El celular no está conectado (abre Hilux Link)",
+                        Toast.LENGTH_LONG).show()
+                }
+                Text("${text.length / 1024} KB", color = Hmi.TextDim, fontSize = 12.sp)
+            }
+            uploaded?.let {
+                Text(it, color = if (it.startsWith("CÓDIGO")) Hmi.Ok else Hmi.Warn, fontSize = if (it.startsWith("CÓDIGO")) 26.sp else 13.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 2.sp)
             }
         }
         // Créditos de los modelos 3D (requisito de la licencia CC BY 4.0)

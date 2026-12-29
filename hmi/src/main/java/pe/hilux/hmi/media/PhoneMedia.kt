@@ -52,6 +52,14 @@ object PhoneMedia {
         Thread { runCatching { synchronized(out) { out.write("{\"cmd\":\"${c.name}\"}\n".toByteArray()); out.flush() } } }.start()
     }
 
+    /** Radio: manda un texto largo (reporte del analizador) al celular. false si no hay enlace. */
+    fun sendReport(text: String): Boolean {
+        val out = output ?: return false
+        val line = JSONObject().put("t", "report").put("text", text).toString() + "\n"
+        Thread { runCatching { synchronized(out) { out.write(line.toByteArray()); out.flush() } } }.start()
+        return true
+    }
+
     /** Celular: arma la línea a enviar; con [withArt] incluye la carátula. */
     fun encode(n: NowPlaying?, withArt: Boolean): String {
         if (n == null) return "{\"t\":\"media\",\"none\":true}\n"

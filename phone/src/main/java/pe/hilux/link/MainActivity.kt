@@ -113,6 +113,23 @@ private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit
         ) {
             Text("Mostrar mi música en el radio (permitir)", color = Cool)
         } else Text("♪ Tu música se muestra en el radio", color = Ok, fontSize = 13.sp)
+        // Reporte del analizador de la radio, llegado del radio: compartir (WhatsApp, correo, Drive…)
+        val report by LinkService.report.collectAsStateWithLifecycle()
+        report?.let { f ->
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .putExtra(Intent.EXTRA_SUBJECT, "Análisis de la radio")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(Intent.createChooser(send, "Compartir análisis de la radio"))
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A3A2A)),
+            ) { Text("Compartir análisis de la radio (${f.length() / 1024} KB)", color = Fg) }
+        }
         Spacer(Modifier.weight(1f))
         UpdateCard(updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
         Spacer(Modifier.height(20.dp))

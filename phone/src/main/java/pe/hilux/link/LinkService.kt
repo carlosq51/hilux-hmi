@@ -184,7 +184,9 @@ class LinkService : Service(), SensorEventListener {
             val reader = client.socket.getInputStream().bufferedReader()
             while (running && client.alive) {
                 val line = reader.readLine() ?: break
-                val cmd = runCatching { MediaCommand.valueOf(JSONObject(line).optString("cmd")) }.getOrNull() ?: continue
+                val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                if (json.optString("t") == "report") { receiveReport(json.optString("text")); continue }
+                val cmd = runCatching { MediaCommand.valueOf(json.optString("cmd")) }.getOrNull() ?: continue
                 main.post {
                     // si se dio el permiso después de iniciar, empieza a leer ahora
                     media?.start()
@@ -193,6 +195,13 @@ class LinkService : Service(), SensorEventListener {
             }
         }
         drop(client)   // el radio cerró la conexión
+    }
+
+    /** Reporte del analizador de radio que mandó el radio: se guarda para compartirlo desde la pantalla. */
+    private fun receiveReport(text: String) {
+        val f = java.io.File(cacheDir, "reportes").apply { mkdirs() }.resolve("analisis_radio.txt")
+        runCatching { f.writeText(text) }
+        _report.value = f
     }
 
     private fun send(client: Client, bytes: ByteArray) {
@@ -257,6 +266,10 @@ class LinkService : Service(), SensorEventListener {
 
         private val _status = MutableStateFlow(LinkStatus())
         val status: StateFlow<LinkStatus> = _status
+
+        private val _report = MutableStateFlow<java.io.File?>(null)
+        /** Último reporte del analizador de radio recibido del radio. */
+        val report: StateFlow<java.io.File?> = _report
 
         private fun saveCalibration(ctx: Context, t: TiltCalculator) {
             ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
