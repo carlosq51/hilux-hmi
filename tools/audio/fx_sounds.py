@@ -4,7 +4,6 @@
   salute.wav   saludo: dos toques cortos de bocina + clic del relé, sincronizados con los destellos de faros
   lights.wav   clic del relé al encenderse los faros al anochecer
   thunder_near.wav / thunder_far.wav   trueno (cercano con chasquido / lejano, solo retumbo)
-  skid.wav     derrape real (grabación CC0) en la entrada y la frenada
   skid_long.wav  derrape largo para el trompo (dos grabaciones encadenadas)
 
 Uso: python fx_sounds.py [carpeta_salida] [grabación_acelerones.wav]
@@ -192,11 +191,6 @@ def rec(n, start, end):
     return x[int(start * SKID_SR):int(end * SKID_SR)]
 
 
-def skid():
-    """Derrape corto (entrada y frenada): un derrape real de 4 llantas con su caída natural."""
-    return polish(rec(2368, 0.04, 2.15), SKID_SR, fade_out=0.6)
-
-
 def skid_long():
     """Trompo (4.2 s): dos derrapes reales encadenados con fundido, para que el chirrido no se corte."""
     a = rec(2369, 0.05, 1.95)
@@ -227,5 +221,4 @@ save("salute.wav", place(2.2, [
 save("thunder_near.wav", thunder(True), 0.9)
 save("thunder_far.wav", thunder(False), 0.7)
 save("rev.wav", rev(), 0.8)
-save_hq("skid.wav", skid(), SKID_SR, 0.8)
 save_hq("skid_long.wav", skid_long(), SKID_SR, 0.8)

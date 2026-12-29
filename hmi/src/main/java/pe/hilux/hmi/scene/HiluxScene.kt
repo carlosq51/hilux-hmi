@@ -267,16 +267,21 @@ class HiluxScene(
             trick = null; requestedTrick = null
             nextTrickAt = INTRO_SECONDS + 40f       // la primera vuelta llega pronto, luego cada pocos minutos
             lastLightsOn = lightsOn                 // al arrancar de noche no suena el relé (suena la intro)
-            skidPlayed = false; entrySkid = false; smokeLevel = 0f
+            introSoundPending = true; smokeLevel = 0f
             cineOffset = 0f; cineHold = 0f; cineIntroOff = false; cineIntroClip = null
-            onIntroStart?.invoke()
         }
         if (lastNanos == 0L) lastNanos = frameTimeNanos
         val dt = ((frameTimeNanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
         val t = cineFrame((frameTimeNanos - startNanos) / 1e9f, dt)
+        // el sonido de la entrada (motor, derrape y frenada en una sola pista) arranca cuando la camioneta se mueve:
+        // en modo cine eso es cuando empieza el video, no antes
+        if (introSoundPending && t > 0f) { introSoundPending = false; onIntroStart?.invoke() }
         lastNanos = frameTimeNanos
 
-        if (scenery != loadedScenery) applyScenery(scenery)
+        // Modo cine: la camioneta se ilumina siempre con la luz de los videos (cielo neutro y el mismo sol), sea cual sea
+        // el paisaje de fondo; así al girarla en 3D se ve igual que el video (y no se tiñe de verde en la selva).
+        val light = if (cine?.available == true) CINE_LIGHT else scenery
+        if (light != loadedScenery) applyScenery(light)
         updateRoot(t, dt)
         updateWheels(dt)
         updateAmbience(dt)
@@ -426,7 +431,7 @@ class HiluxScene(
         // brillo difuso medio comparable al del estudio original (irradiancia 0.55 × 28 000)
         val sh0 = 0.2126f * info.sh[0] + 0.7152f * info.sh[1] + 0.0722f * info.sh[2]
         iblScale = (0.55f / sh0.coerceAtLeast(0.05f)).coerceIn(0.2f, 3f)
-        info.sunDir.copyInto(sunDir); normalize(sunDir)
+        (if (name == CINE_LIGHT) CINE_SUN else info.sunDir).copyInto(sunDir); normalize(sunDir)
         if (sunDir[1] < 0.2f) { sunDir[1] = 0.2f; normalize(sunDir) }      // sol muy bajo: sombras interminables
         indirect.intensity = cur.ibl * iblScale
     }
@@ -510,8 +515,6 @@ class HiluxScene(
 
         // humo de las llantas mientras derrapa; se disipa al detenerse
         val introSmoke = max(brake * (1f - 0.3f * brake), entry * 0.9f)
-        if (t > 0f && !entrySkid) { entrySkid = true; onSound?.invoke(Sfx.SKID) }
-        if (!skidPlayed && brake > 0.02f) { skidPlayed = true; onSound?.invoke(Sfx.SKID) }
 
         updateTrick(t, dt, u >= 1f)
         smokeLevel = if (u < 1f) introSmoke else max(trickSmoke, smokeLevel - dt * 2.5f)
@@ -634,7 +637,7 @@ class HiluxScene(
     private var tDonut = 0f
     private var tLift = 0f
     private var trickSmoke = 0f
-    private var entrySkid = false
+    private var introSoundPending = false
     private var lastDoubleTap: Trick = Trick.DONUT
     /** Eje delantero respecto del centro de la camioneta (m, glTF x), pivote del trompo. */
     private val frontAxle by lazy {
@@ -643,7 +646,6 @@ class HiluxScene(
     }
     private var lampBoost = 0f
     private var showcaseGrab = false
-    private var skidPlayed = false
 
     private fun updateTrick(t: Float, dt: Float, introDone: Boolean) {
         tPitch = 0f; lampBoost = 0f; tYaw = 0f; tDonut = 0f; trickSmoke = 0f; tLift = 0f
@@ -1059,6 +1061,11 @@ class HiluxScene(
         private const val INTRO_TAIL = 1.2f
         /** Cuánto se espera a que arranque un video antes de seguir en 3D. */
         private const val CINE_WAIT = 0.8f
+        /** Luz de los videos del modo cine (tools/blender/make_scenery.py con el HDRI de render_cine.py, yaw0 0.11732). */
+        const val CINE_LIGHT = "cine"
+        /** Sol de render_cine.py (igual al sol por defecto de la app). */
+        val CINE_SUN = floatArrayOf(0.35f, 0.8f, 0.45f)
+
         /** Modo cine: segundos quieta tras girarla con el dedo antes de volver sola a su pose. */
         private const val HOME_RETURN_SECONDS = 4f
         private const val WHEEL_DIAMETER = 0.77f    // 265/65R17 ≈ 0.77 m

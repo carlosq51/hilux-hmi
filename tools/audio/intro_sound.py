@@ -1,4 +1,4 @@
-"""Sonido de la entrada: motor diésel real (grabación CC0) que se acerca y frena + chime de bienvenida.
+"""Sonido de la entrada: motor diésel real (grabación CC0) que se acerca derrapando y frena + chime de bienvenida.
 Sincronizado con la animación: llegada en 3.6 s con frenado easeOutQuart."""
 import os, sys, wave
 import numpy as np
@@ -63,8 +63,44 @@ car = (eng + tire) * gain * fade * fade_in * duck
 ts = t - INTRO
 thump = np.where(ts > 0, np.sin(2 * np.pi * 55 * ts) * np.exp(-ts * 14), 0) * 0.55
 thump += np.where(ts > 0, lowpass(rng.standard_normal(len(t)), 300) * np.exp(-ts * 25), 0) * 0.5
-# siseo corto del freno justo antes de parar
-hiss = lowpass(rng.standard_normal(len(t)), 3000) * np.exp(-((t - INTRO + 0.25) / 0.18) ** 2) * 0.05
+# --- chirrido de llantas: grabaciones reales (BigSoundBank #2368-2370, CC0) en UNA sola pista sincronizada ---
+# Sigue a la animación: entra derrapando de lado (fuerte y se apaga en ~1.2 s) y vuelve al frenar (el coletazo de
+# 1.8 a 3.6 s), bajando de tono a medida que las llantas pierden velocidad; se corta limpio al detenerse.
+def load_skid(n, a, b):
+    with wave.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "source", f"{n}.wav")) as w:
+        rsr = w.getframerate(); ch = w.getnchannels()
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
+    if ch > 1: x = x.reshape(-1, ch).mean(axis=1)
+    x = x[int(a * rsr):int(b * rsr)]
+    if rsr != SR:                                          # antialias + remuestreo
+        fc = 0.45 * min(1.0, SR / rsr); k = np.arange(-64, 65)
+        h = np.sinc(2 * fc * k) * np.hanning(len(k)); h /= h.sum()
+        x = np.convolve(x, h, mode="same")
+        x = np.interp(np.arange(int(len(x) * SR / rsr)) * rsr / SR, np.arange(len(x)), x)
+    return x / np.sqrt(np.mean(x ** 2))                    # mismo nivel en cada tramo
+
+def xfade(a, b, over=0.25):
+    n = int(over * SR); w = np.linspace(0, np.pi / 2, n)
+    return np.concatenate([a[:-n], a[-n:] * np.cos(w) + b[:n] * np.sin(w), b[n:]])
+
+bed = xfade(xfade(load_skid(2368, 0.15, 1.55), load_skid(2370, 0.30, 1.60)), load_skid(2369, 0.40, 1.80))
+uu = np.clip(t / INTRO, 0, 1)
+ss = lambda a, b_, x: np.clip((x - a) / (b_ - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b_ - a), 0, 1))
+entry = 1 - ss(0.0, 0.35, uu)
+brake_slide = np.sin(np.pi * ss(0.5, 1.0, uu))
+slip = np.maximum(0.8 * entry, brake_slide) * (t < INTRO)
+slip = lowpass(slip, 12.0)                                 # sin saltos de volumen
+rate = 1.0 - 0.18 * ss(0.5, 1.0, uu)                       # baja de tono al frenar
+rpos = np.cumsum(rate)
+rpos = np.clip(rpos, 0, len(bed) - 2)
+j = rpos.astype(int); fr = rpos - j
+screech = bed[j] * (1 - fr) + bed[j + 1] * fr
+screech = screech - lowpass(screech, 160)                  # sin retumbo de viento
+screech = lowpass(lowpass(screech, 8000), 8000)            # sin aspereza
+screech *= slip * np.clip(t / 0.04, 0, 1)
+# roce grave de la goma contra el asfalto mientras frena
+scrub = lowpass(lowpass(rng.standard_normal(len(t)), 260), 260) * brake_slide * (t < INTRO)
+hiss = screech * 0.26 + scrub * 0.9
 
 # --- chime de bienvenida (tres notas ascendentes, campana suave) ---
 chime = np.zeros_like(t)
@@ -83,7 +119,7 @@ for d, g in [(0.061, 0.35), (0.097, 0.28), (0.143, 0.2), (0.211, 0.14)]:
 chime = rev * 0.55
 
 mix = car * 0.85 + thump + hiss + chime
-mix = np.tanh(mix * 1.3) / np.tanh(1.3)                 # compresión suave
+mix = np.tanh(mix * 0.9) / np.tanh(0.9)                 # compresión muy suave (sin distorsión)
 mix *= 0.85 / np.max(np.abs(mix))
 mix *= np.clip((TOTAL - t) / 0.05, 0, 1)
 
