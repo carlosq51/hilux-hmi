@@ -13,6 +13,9 @@ triángulos, ruedas separadas) hechas con `tools/blender/convert_model.py` a par
   (https://sketchfab.com/3d-models/toyota-hilux-2026-61916ef235504a2c8945ed1c2bf8c12b)
   por GARAGISTA (https://sketchfab.com/-garagista1753d1),
   licencia CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
+- **cine/*.mp4, cine/rest_*.png** (modo Cine): renders del modelo "TOYOTA HILUX 2026" de GARAGISTA (arriba),
+  hechos con Blender/Cycles (tools/blender/render_cine.py); obra derivada bajo la misma licencia CC-BY-4.0.
+  Luz de día: HDRI "Golden Gate Hills" de Poly Haven (CC0).
 
 Toyota, Hilux y sus logotipos son marcas de Toyota Motor Corporation. Este es un proyecto personal sin
 relación con Toyota.

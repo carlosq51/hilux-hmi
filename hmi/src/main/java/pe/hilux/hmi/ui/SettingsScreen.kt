@@ -60,7 +60,8 @@ fun SettingsScreen(onClose: () -> Unit) {
             GraphicsQuality.saveBackground(context, q); restarting = "fondo ${q.label}"; context.restartCurrentScreen()
         }
         Text(
-            "Cambiar la calidad reinicia la pantalla. Si el radio va lento, baja primero el 3D (es lo que más gasta).",
+            "Cambiar la calidad reinicia la pantalla. Si el radio va lento, baja primero el 3D (es lo que más gasta). " +
+                "Modo cine (Hilux 2026): las animaciones se ven en video de cine y el 3D se usa solo al girarla con el dedo.",
             color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp),
         )
 
@@ -70,6 +71,13 @@ fun SettingsScreen(onClose: () -> Unit) {
                 sound = !sound
                 IntroSound.setEnabled(context, sound)
                 if (sound) IntroSound.play(context)
+            }
+            var cine by remember { mutableStateOf(GraphicsQuality.loadCine(context)) }
+            SettingButton(if (cine) "Modo cine (2026): SÍ" else "Modo cine (2026): NO") {
+                cine = !cine
+                GraphicsQuality.saveCine(context, cine)
+                restarting = if (cine) "modo cine" else "3D en vivo"
+                context.restartCurrentScreen()
             }
             SettingButton("Música del radio: permitir") {
                 runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

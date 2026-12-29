@@ -51,6 +51,8 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
     var report by remember { mutableStateOf("Leyendo…") }
     BackHandler(onBack = onClose)
     LaunchedEffect(Unit) { report = withContext(Dispatchers.IO) { buildReport(context) } }
+    var cineTest by remember { mutableStateOf(false) }
+    if (cineTest) { CineTestScreen { cineTest = false }; return }
 
     Column(Modifier.fillMaxSize().background(Hmi.Background).padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -65,6 +67,7 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActionButton("Abrir opciones de desarrollador") { openDeveloperOptions(context) }
             ActionButton("Ajustes del sistema") { context.tryStart(Intent(Settings.ACTION_SETTINGS)) }
+            ActionButton("Probar modo cine") { cineTest = true }
             var sound by remember { mutableStateOf(pe.hilux.hmi.IntroSound.isEnabled(context)) }
             ActionButton(if (sound) "Sonidos: SÍ" else "Sonidos: NO") {
                 sound = !sound

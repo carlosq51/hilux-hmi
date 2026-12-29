@@ -68,6 +68,17 @@ class HiluxScene(
     /** Efecto de sonido de un movimiento (en el hilo principal): acelerón, saludo, faros. */
     var onSound: ((Sfx) -> Unit)? = null
 
+    /**
+     * Modo Cine (Hilux 2026): las animaciones se ven pre-renderizadas en video y la pose quieta como foto; el 3D
+     * en vivo solo se dibuja al girarla con el dedo, al inclinarse, al andar o si falta un video. null: siempre 3D.
+     */
+    var cine: CinePlayer? = null
+    /** Toques que recibe una vista encima (la del cine, del mismo tamaño): se pasan al 3D para girarla. */
+    fun dispatchTouch(e: MotionEvent): Boolean = textureView.dispatchTouchEvent(e)
+
+    /** Cuánto tapa el cine al 3D (0..1): la interfaz oculta sus sombras dibujadas (el video trae las suyas). */
+    val cineCoverage get() = cine?.coverage ?: 0f
+
     /** Sube cada vez que se dibuja un cuadro nuevo: la interfaz redibuja brillos y sombras solo entonces. */
     @Volatile var frameVersion = 0
         private set
@@ -225,12 +236,14 @@ class HiluxScene(
         running = true
         lastNanos = 0L
         lastSig.fill(Float.NaN)                // al volver, dibuja aunque nada se haya movido
+        cine?.resume()
         choreographer.postFrameCallback(this)
     }
 
     fun stop() {
         running = false
         choreographer.removeFrameCallback(this)
+        cine?.pause()
         endShowcase()
         yawVel = 0f
     }
@@ -255,11 +268,12 @@ class HiluxScene(
             nextTrickAt = INTRO_SECONDS + 40f       // la primera vuelta llega pronto, luego cada pocos minutos
             lastLightsOn = lightsOn                 // al arrancar de noche no suena el relé (suena la intro)
             skidPlayed = false; entrySkid = false; smokeLevel = 0f
+            cineOffset = 0f; cineHold = 0f; cineIntroOff = false; cineIntroClip = null
             onIntroStart?.invoke()
         }
         if (lastNanos == 0L) lastNanos = frameTimeNanos
         val dt = ((frameTimeNanos - lastNanos) / 1e9f).coerceIn(0f, 0.1f)
-        val t = (frameTimeNanos - startNanos) / 1e9f
+        val t = cineFrame((frameTimeNanos - startNanos) / 1e9f, dt)
         lastNanos = frameTimeNanos
 
         if (scenery != loadedScenery) applyScenery(scenery)
@@ -271,10 +285,18 @@ class HiluxScene(
             if (lightsOn) onSound?.invoke(Sfx.LIGHTS)
             lastLightsOn = lightsOn
         }
+        // Cine: si el video o la foto tapan todo, el 3D no se dibuja (la vista 3D queda oculta debajo).
+        val cover = cine?.let { it.tick(dt); it.coverage } ?: 0f
+        if (cover != lastCover) {
+            textureView.alpha = 1f - cover
+            if (cover < 1f && renderSkipped) { lastSig.fill(Float.NaN); renderSkipped = false }   // vuelve el 3D: cuadro fresco
+            lastCover = cover
+        }
+        val skip3d = cover >= 0.999f
         // Sin cambios (estacionado, sin tocar, clima estable) no se dibuja: la vista conserva el último cuadro.
         if (changedSinceLastFrame()) idleFrames = 0 else idleFrames++
         if (idleFrames < SETTLE_FRAMES) {
-            viewer.render(frameTimeNanos)
+            if (skip3d && frameVersion > 0) renderSkipped = true else viewer.render(frameTimeNanos)
             updateScreenData()
             frameVersion++
         }
@@ -500,6 +522,16 @@ class HiluxScene(
             if (abs(yawVel) < 2f) yawVel = 0f
         }
 
+        // modo cine: soltada y quieta unos segundos, vuelve sola a su pose (y a la foto, que no gasta GPU)
+        if (cine?.available == true && !dragging && yawVel == 0f && carYaw != 0f) {
+            homeIdle += dt
+            if (homeIdle > HOME_RETURN_SECONDS) {
+                val home = Math.round(carYaw / 360f) * 360f
+                carYaw += (home - carYaw) * (1f - exp(-dt * 2.5f))
+                if (abs(home - carYaw) < 0.3f) carYaw = 0f
+            }
+        } else homeIdle = 0f
+
         val k = 1f - exp(-dt * 6f)  // suavizado
         // inclinación en pasos de 0.5°: el temblor del sensor del celular no obliga a redibujar sin parar
         smoothPitch += (quantize(pitchDeg.coerceIn(-35f, 35f)) - smoothPitch) * k
@@ -521,6 +553,75 @@ class HiluxScene(
 
         val tm = engine.transformManager
         tm.setTransform(tm.getInstance(asset.root), root)
+    }
+
+    // ---------------- Modo cine ----------------
+
+    private var cineOffset = 0f          // segundos que la entrada esperó al video (el tiempo de la escena se corre)
+    private var cineHold = 0f            // cuánto lleva esperando que arranque el video pedido
+    private var cineIntroOff = false     // esta entrada sigue en 3D (se tocó, cambió la luz o el video falló)
+    private var cineIntroClip: String? = null
+    private var cineTrickFor: Trick? = null
+    private var cineTrickOff = false
+    private var cineTrickClip: String? = null
+    private var lastCover = 0f
+    private var renderSkipped = false
+    private var homeIdle = 0f
+
+    /** El 3D en vivo hace falta: se la gira, se inclina, anda (ruedas) o no está en su pose de siempre. */
+    private fun cineLive(): Boolean {
+        val y = ((carYaw % 360f) + 360f) % 360f
+        return dragging || yawVel != 0f || min(y, 360f - y) > 0.3f || abs(smoothPitch) > 1.5f ||
+            abs(smoothRoll) > 1.5f || speedKmh >= 1f
+    }
+
+    /** Elige qué muestra el cine y devuelve el tiempo de la escena (la entrada espera al video y lo sigue). */
+    private fun cineFrame(rawT: Float, dt: Float): Float {
+        val c = cine?.takeIf { it.available } ?: return rawT
+        var t = rawT - cineOffset
+        val variant = if (lightsOn) "night" else "day"
+        val live = cineLive()
+        val tr = trick
+        if (tr != cineTrickFor) { cineTrickFor = tr; cineTrickOff = false; cineHold = 0f; cineTrickClip = null }
+        val intro = t < INTRO_SECONDS + INTRO_TAIL
+        val shot: CinePlayer.Shot? = when {
+            intro -> {
+                val clip = "intro_$variant"
+                if (live || cineIntroOff || !c.has(clip) || c.failedClip == clip || (cineIntroClip ?: clip) != clip) {
+                    cineIntroOff = true; null
+                } else { cineIntroClip = clip; CinePlayer.Shot.Video(clip, restBehind = false) }
+            }
+            tr != null -> {
+                val clip = tr.name.lowercase() + "_" + variant
+                if (live || cineTrickOff || !c.has(clip) || c.failedClip == clip || (cineTrickClip ?: clip) != clip ||
+                    (tr == Trick.SHOWCASE && !showcaseGrab)) {
+                    cineTrickOff = true; cineTrickClip = null; null
+                } else { cineTrickClip = clip; CinePlayer.Shot.Video(clip, restBehind = true) }
+            }
+            live -> null
+            else -> CinePlayer.Shot.Rest
+        }
+        c.night = lightsOn
+        c.show(shot)
+        if (intro && shot != null) {
+            val pos = c.position(cineIntroClip!!)
+            when {
+                pos != null -> { cineHold = 0f; if (abs(t - pos) > 0.05f) { cineOffset = rawT - pos; t = pos } }
+                cineHold < CINE_WAIT -> { cineHold += dt; cineOffset = rawT; t = 0f }       // espera al video, quieta
+                else -> { cineIntroOff = true; c.show(null) }
+            }
+        }
+        return t
+    }
+
+    /** Segundo del movimiento según su video (o 0 mientras arranca); null si va en 3D. */
+    private fun cineTrickTime(dt: Float): Float? {
+        val c = cine ?: return null
+        val clip = cineTrickClip ?: return null
+        c.position(clip)?.let { cineHold = 0f; return it }
+        if (cineHold < CINE_WAIT) { cineHold += dt; return 0f }
+        cineTrickOff = true; cineTrickClip = null
+        return null
     }
 
     // ---------------- Movimientos ----------------
@@ -571,6 +672,7 @@ class HiluxScene(
         }
         val tr = trick ?: return
         trickT += dt
+        cineTrickTime(dt)?.let { trickT = it }                 // modo cine: el video manda el tiempo
         val p = (trickT / tr.seconds).coerceIn(0f, 1f)
         val pi = PI.toFloat()
         when (tr) {
@@ -953,6 +1055,12 @@ class HiluxScene(
         private const val P1X = -6.0f
         private const val P1Z = 0f
         private const val BRAKE_DIP = 1.6f          // grados que se hunde la nariz al frenar
+        /** Rebote tras detenerse que también trae el video de la entrada (tools/blender/render_cine.py). */
+        private const val INTRO_TAIL = 1.2f
+        /** Cuánto se espera a que arranque un video antes de seguir en 3D. */
+        private const val CINE_WAIT = 0.8f
+        /** Modo cine: segundos quieta tras girarla con el dedo antes de volver sola a su pose. */
+        private const val HOME_RETURN_SECONDS = 4f
         private const val WHEEL_DIAMETER = 0.77f    // 265/65R17 ≈ 0.77 m
 
         // Rendimiento

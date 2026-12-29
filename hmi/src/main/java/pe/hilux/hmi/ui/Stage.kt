@@ -51,6 +51,7 @@ import pe.hilux.hmi.IntroSound
 import pe.hilux.hmi.Quality
 import pe.hilux.hmi.Sfx
 import pe.hilux.hmi.restartCurrentScreen
+import pe.hilux.hmi.scene.CinePlayer
 import pe.hilux.hmi.scene.HiluxScene
 import pe.hilux.hmi.scene.Scenery
 import pe.hilux.hmi.ui.theme.Hmi
@@ -144,9 +145,11 @@ fun VehicleStage(
                 val s = scene ?: return@Canvas
                 if (!s.shadowsReady) return@Canvas
                 val night = ambience.night
-                shadows.draw(this, s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength, size.minDimension * 0.012f)
-                shadows.draw(this, s.footprint, 4, if (night) 0.75f else 0.6f, size.minDimension * 0.03f)
-                shadows.draw(this, s.footprint, 4, 0.5f, size.minDimension * 0.008f, shrink = 0.9f)
+                val k = 1f - s.cineCoverage                    // el video del modo cine trae su propia sombra
+                if (k < 0.01f) return@Canvas
+                shadows.draw(this, s.sunShadow, s.sunShadowCount, 0.55f * s.sunShadowStrength * k, size.minDimension * 0.012f)
+                shadows.draw(this, s.footprint, 4, (if (night) 0.75f else 0.6f) * k, size.minDimension * 0.03f)
+                shadows.draw(this, s.footprint, 4, 0.5f * k, size.minDimension * 0.008f, shrink = 0.9f)
             }
 
             // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
@@ -195,6 +198,27 @@ fun VehicleStage(
                     onDispose {
                         holder[0]?.destroy()
                         if (scene === holder[0]) scene = null
+                    }
+                }
+            }
+
+            // Modo cine (Hilux 2026): videos pre-renderizados encima del 3D, en su propia vista transparente
+            if (model == "2026" && remember { GraphicsQuality.loadCine(context) } && android.os.Build.HARDWARE != "ranchu") {
+                key(model) {
+                    val cineHolder = remember { arrayOfNulls<CinePlayer>(1) }
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).also { tv ->
+                                cineHolder[0] = CinePlayer(ctx, tv)
+                                @Suppress("ClickableViewAccessibility")
+                                tv.setOnTouchListener { _, e -> scene?.dispatchTouch(e) ?: false }   // girar con el dedo
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    LaunchedEffect(scene) { scene?.cine = cineHolder[0] }
+                    DisposableEffect(Unit) {
+                        onDispose { scene?.cine = null; cineHolder[0]?.release() }
                     }
                 }
             }

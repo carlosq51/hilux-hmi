@@ -15,6 +15,7 @@ enum class Quality(val label: String) { ALTA("Alta"), MEDIA("Media"), BAJA("Baja
 object GraphicsQuality {
     private const val PREF_3D = "quality3d"
     private const val PREF_BG = "qualityBg"
+    private const val PREF_CINE = "cine"
 
     val details3d = mapOf(
         Quality.ALTA to "Modelo completo con sombras y suavizado. Para celulares potentes.",
@@ -35,6 +36,14 @@ object GraphicsQuality {
     /** commit (no apply): se guarda antes de reiniciar la pantalla. */
     fun save3d(context: Context, q: Quality) = save(context, PREF_3D, q)
     fun saveBackground(context: Context, q: Quality) = save(context, PREF_BG, q)
+
+    /**
+     * Modo Cine (solo Hilux 2026): animaciones pre-renderizadas en video (calidad de cine, casi sin GPU) y 3D en
+     * vivo solo al girarla con el dedo. Viene encendido.
+     */
+    fun loadCine(context: Context) = context.getSharedPreferences("hmi", Context.MODE_PRIVATE).getBoolean(PREF_CINE, true)
+    fun saveCine(context: Context, on: Boolean) =
+        context.getSharedPreferences("hmi", Context.MODE_PRIVATE).edit().putBoolean(PREF_CINE, on).commit()
 
     /** Modelo a usar con esta calidad 3D (versión liviana salvo en ALTA). */
     fun model(q: Quality, asset: String) = if (q == Quality.ALTA) asset else asset.replace(".glb", "_lite.glb")

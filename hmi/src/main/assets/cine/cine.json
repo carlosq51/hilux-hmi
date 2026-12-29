@@ -1,0 +1,117 @@
+{
+ "render": [
+  1280,
+  800
+ ],
+ "fps": 30,
+ "clips": {
+  "donut_day": {
+   "file": "donut_day.mp4",
+   "rect": [
+    256,
+    326,
+    1024,
+    384
+   ],
+   "seconds": 4.2
+  },
+  "donut_night": {
+   "file": "donut_night.mp4",
+   "rect": [
+    256,
+    326,
+    1024,
+    384
+   ],
+   "seconds": 4.2
+  },
+  "hop_day": {
+   "file": "hop_day.mp4",
+   "rect": [
+    444,
+    295,
+    432,
+    256
+   ],
+   "seconds": 2.4
+  },
+  "hop_night": {
+   "file": "hop_night.mp4",
+   "rect": [
+    444,
+    295,
+    432,
+    256
+   ],
+   "seconds": 2.4
+  },
+  "intro_day": {
+   "file": "intro_day.mp4",
+   "rect": [
+    415,
+    325,
+    592,
+    240
+   ],
+   "seconds": 4.8
+  },
+  "intro_night": {
+   "file": "intro_night.mp4",
+   "rect": [
+    415,
+    325,
+    480,
+    224
+   ],
+   "seconds": 4.8
+  },
+  "rest_day": {
+   "file": "rest_day.png",
+   "rect": [
+    445,
+    326,
+    432,
+    224
+   ]
+  },
+  "rest_night": {
+   "file": "rest_night.png",
+   "rect": [
+    445,
+    326,
+    432,
+    224
+   ]
+  },
+  "salute_night": {
+   "file": "salute_night.mp4",
+   "rect": [
+    445,
+    325,
+    432,
+    224
+   ],
+   "seconds": 2.6
+  },
+  "showcase_day": {
+   "file": "showcase_day.mp4",
+   "rect": [
+    372,
+    326,
+    624,
+    256
+   ],
+   "seconds": 18.0
+  },
+  "showcase_night": {
+   "file": "showcase_night.mp4",
+   "rect": [
+    375,
+    326,
+    624,
+    256
+   ],
+   "seconds": 18.0
+  }
+ }
+}
