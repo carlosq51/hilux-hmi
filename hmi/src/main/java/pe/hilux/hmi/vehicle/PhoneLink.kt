@@ -34,14 +34,16 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
             }
             try {
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress(gateway, PORT), 2000)
-                    socket.soTimeout = 3000 // si el celular deja de enviar, se reconecta
+                    socket.connect(InetSocketAddress(gateway, PORT), 3000)
+                    socket.soTimeout = 4000 // el celular manda 20 líneas por segundo: 4 s sin nada = se cayó, reconectar
+                    socket.keepAlive = true
                     socket.tcpNoDelay = true
                     val reader = socket.getInputStream().bufferedReader()
                     PhoneMedia.output = socket.getOutputStream()      // botones de música hacia el celular
                     while (currentCoroutineContext().isActive) {
                         val line = reader.readLine() ?: break
-                        val json = JSONObject(line)
+                        // una línea dañada se descarta; antes cortaba toda la conexión
+                        val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
                         if (json.optString("t") == "media") { PhoneMedia.receive(json); continue }
                         emit(
                             PhoneReading(
@@ -56,7 +58,7 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
             }
             PhoneMedia.disconnected()
             emit(PhoneReading())
-            delay(2000)
+            delay(1000)
         }
     }.flowOn(Dispatchers.IO)
 

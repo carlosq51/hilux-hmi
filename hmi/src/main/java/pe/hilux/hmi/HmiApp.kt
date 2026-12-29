@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import pe.hilux.hmi.ui.AppDrawer
 import pe.hilux.hmi.ui.DiagnosticsScreen
@@ -109,27 +110,48 @@ fun HmiApp(
         else -> "Activa \"Mostrar mi música\" en Hilux Link"
     }
 
-    // Actualización automática: revisa GitHub al arrancar (con margen para que el WiFi conecte)
-    // y luego cada hora. Si hay versión nueva, la descarga e instala sola, pero solo con el auto
-    // detenido y si Android ya dio el permiso de instalar (para no abrir Ajustes manejando).
-    val speedNow by rememberUpdatedState(state.speedKmh)
-    if (updater != null) LaunchedEffect(Unit) {
-        delay(20_000)
-        while (true) {
-            val result = updater.check()
-            if (result is UpdateState.Available && updater.canInstall()) {
-                while (speedNow >= 5f) delay(10_000)
-                updater.downloadAndInstall(result.release)
-            }
-            delay(60 * 60 * 1000L)
+    // Actualización automática: revisa GitHub al arrancar (con margen para que el WiFi conecte) y cada 30 min.
+    // Si hay versión nueva la descarga sola (no necesita permisos). Después, con el HMI en pantalla y el auto
+    // detenido, abre el "¿Instalar?" de Android: un toque (Android 11 no deja instalar sin ese toque).
+    // Si falta el permiso de instalar apps, se pide una sola vez con una tarjeta.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var askPermission by remember { mutableStateOf(false) }
+    var lastAsk by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val readyVersion = (update as? UpdateState.Ready)?.release?.version
+    val installNow: () -> Unit = {
+        if (updater != null) {
+            if (updater.canInstall()) scope.launch { updater.installReady() } else askPermission = true
         }
+    }
+    if (updater != null) {
+        LaunchedEffect(Unit) {
+            delay(20_000)
+            while (true) {
+                val result = updater.check()
+                if (result is UpdateState.Available) updater.prepare(result.release)
+                delay(30 * 60 * 1000L)
+            }
+        }
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        val life by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+        val onScreen = life.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        val stopped = state.speedKmh < 5f
+        LaunchedEffect(readyVersion, onScreen, stopped) {
+            if (readyVersion == null || !onScreen || !stopped) return@LaunchedEffect
+            if (android.os.SystemClock.elapsedRealtime() - lastAsk < 20 * 60_000L && lastAsk != 0L) return@LaunchedEffect
+            delay(4000)   // que la pantalla se asiente (y no saltar justo al volver de otra app)
+            lastAsk = android.os.SystemClock.elapsedRealtime()
+            installNow()
+        }
+        pe.hilux.update.PendingInstallLauncher()
     }
 
     Box(Modifier.fillMaxSize().background(Hmi.Background)) {
         HomeScreen(
             state = state,
             revealed = !showWelcome,
-            updateVersion = (update as? UpdateState.Available)?.release?.version,
+            updateVersion = readyVersion ?: (update as? UpdateState.Available)?.release?.version,
+            onUpdate = { if (readyVersion != null) installNow() else showDiag = true },
             weather = weatherUi,
             onOpenDrawer = { showDrawer = true },
             onOpenDiagnostics = { showDiag = true },
@@ -152,6 +174,18 @@ fun HmiApp(
             exit = fadeOut() + slideOutVertically { it / 6 },
         ) {
             AppDrawer(onClose = { showDrawer = false })
+        }
+
+        if (askPermission && updater != null) {
+            pe.hilux.hmi.ui.UpdatePermissionCard(
+                version = readyVersion ?: "",
+                onAllow = {
+                    askPermission = false
+                    lastAsk = 0L                 // al volver con el permiso dado, instala enseguida
+                    scope.launch { updater.installReady() }
+                },
+                onLater = { askPermission = false },
+            )
         }
 
         if (showWelcome) {

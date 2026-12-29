@@ -23,11 +23,13 @@ import pe.hilux.hmi.media.MediaCommand
 import pe.hilux.hmi.media.MediaSessions
 import pe.hilux.hmi.media.NowPlaying
 import pe.hilux.hmi.media.PhoneMedia
-import java.io.OutputStream
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Estado que la pantalla del celular muestra. */
@@ -49,7 +51,16 @@ class LinkService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private var wakeLock: PowerManager.WakeLock? = null
     private var server: ServerSocket? = null
-    private val clients = CopyOnWriteArrayList<Pair<Socket, OutputStream>>()
+    /**
+     * Un radio conectado. Cada uno tiene su propia cola y su propio hilo que escribe: así un radio que se cayó
+     * (WiFi que se corta, radio apagado sin cerrar la conexión) no traba el envío a los demás ni a la conexión
+     * nueva del mismo radio. Si su cola se llena (unos 3 s sin poder escribir), se le da por muerto.
+     */
+    private class Client(val socket: Socket) {
+        val queue = LinkedBlockingQueue<ByteArray>(64)
+        @Volatile var alive = true
+    }
+    private val clients = CopyOnWriteArrayList<Client>()
     @Volatile private var running = false
 
     private var gravity = V3(0f, 0f, 9.81f)
@@ -97,7 +108,7 @@ class LinkService : Service(), SensorEventListener {
         sensors.unregisterListener(this)
         media?.stop()
         runCatching { server?.close() }
-        clients.forEach { runCatching { it.first.close() } }
+        clients.forEach { runCatching { it.socket.close() } }
         clients.clear()
         wakeLock?.let { if (it.isHeld) it.release() }
         _status.value = LinkStatus(calibrated = tilt != null)
@@ -127,29 +138,51 @@ class LinkService : Service(), SensorEventListener {
     // ---------------- Red ----------------
 
     private fun acceptLoop() {
-        try {
-            ServerSocket(PORT).use { ss ->
-                ss.reuseAddress = true
-                server = ss
-                while (running) {
-                    val socket = ss.accept()
-                    socket.tcpNoDelay = true
-                    val client = socket to socket.getOutputStream()
-                    clients += client
-                    write(client, PhoneMedia.encode(media?.now?.value, withArt = true).toByteArray())   // lo que suena, con carátula
-                    thread(name = "link-cmd") { readCommands(socket) }
-                    publish()
+        // Si el puerto quedó tomado (el servicio se reinició hace un instante) se reintenta, en vez de
+        // quedarse sin servidor hasta reabrir la app.
+        while (running) {
+            try {
+                ServerSocket().use { ss ->
+                    ss.reuseAddress = true                  // antes de bind, si no no tiene efecto
+                    ss.bind(InetSocketAddress(PORT))
+                    server = ss
+                    while (running) addClient(ss.accept())
                 }
+            } catch (_: Exception) {
+                if (running) Thread.sleep(1000)
             }
-        } catch (_: Exception) {
         }
     }
 
+    private fun addClient(socket: Socket) {
+        socket.tcpNoDelay = true
+        socket.keepAlive = true
+        val client = Client(socket)
+        clients += client
+        send(client, PhoneMedia.encode(media?.now?.value, withArt = true).toByteArray())   // lo que suena, con carátula
+        thread(name = "link-write") {
+            try {
+                val out = socket.getOutputStream()
+                while (running && client.alive) {
+                    val bytes = client.queue.poll(1, TimeUnit.SECONDS) ?: continue
+                    out.write(bytes)
+                    // junta lo que ya esté en cola en un solo envío
+                    while (true) { out.write(client.queue.poll() ?: break) }
+                    out.flush()
+                }
+            } catch (_: Exception) {
+            }
+            drop(client)
+        }
+        thread(name = "link-cmd") { readCommands(client) }
+        publish()
+    }
+
     /** Botones de música que manda el radio: {"cmd":"NEXT"} → a la app que está sonando en el celular. */
-    private fun readCommands(socket: Socket) {
+    private fun readCommands(client: Client) {
         runCatching {
-            val reader = socket.getInputStream().bufferedReader()
-            while (running) {
+            val reader = client.socket.getInputStream().bufferedReader()
+            while (running && client.alive) {
                 val line = reader.readLine() ?: break
                 val cmd = runCatching { MediaCommand.valueOf(JSONObject(line).optString("cmd")) }.getOrNull() ?: continue
                 main.post {
@@ -159,15 +192,19 @@ class LinkService : Service(), SensorEventListener {
                 }
             }
         }
+        drop(client)   // el radio cerró la conexión
     }
 
-    private fun write(client: Pair<Socket, OutputStream>, bytes: ByteArray) {
-        try {
-            synchronized(client.second) { client.second.write(bytes); client.second.flush() }
-        } catch (_: Exception) {
-            runCatching { client.first.close() }
-            clients.remove(client)
-        }
+    private fun send(client: Client, bytes: ByteArray) {
+        if (client.alive && !client.queue.offer(bytes)) drop(client)
+    }
+
+    private fun drop(client: Client) {
+        if (!client.alive) return
+        client.alive = false
+        runCatching { client.socket.close() }
+        clients.remove(client)
+        publish()
     }
 
     private var lastMedia: NowPlaying? = null
@@ -178,14 +215,14 @@ class LinkService : Service(), SensorEventListener {
         while (running) {
             val (pitch, roll) = currentAngles()
             val line = String.format(Locale.US, "{\"v\":1,\"pitch\":%.2f,\"roll\":%.2f}\n", pitch, roll).toByteArray()
-            for (client in clients) write(client, line)
+            for (client in clients) send(client, line)
             // música: al cambiar algo (con carátula si cambió la canción) y cada 2 s para corregir la posición
             val now = media?.now?.value
             if (now !== lastMedia || tick % 40 == 0) {
                 val key = now?.let { PhoneMedia.artKey(it) } ?: 0
                 val bytes = PhoneMedia.encode(now, withArt = key != lastArtKey).toByteArray()
                 lastArtKey = key; lastMedia = now
-                for (client in clients) write(client, bytes)
+                for (client in clients) send(client, bytes)
             }
             if (tick % 100 == 0) main.post { media?.start() }        // por si el permiso se dio con el enlace activo
             if (tick++ % 4 == 0) publish()  // la pantalla del celular se actualiza a 5 Hz

@@ -135,6 +135,7 @@ private fun buildReport(context: Context): String = buildString {
     appendLine("Pantalla: ${dm.widthPixels}×${dm.heightPixels}  densidad ${dm.densityDpi} dpi (×${dm.density})")
     appendLine("OpenGL ES: ${am.deviceConfigurationInfo.glEsVersion}")
     appendLine()
+    append(pe.hilux.hmi.radio.FactoryRadio(context).probe())
     appendLine("== APPS DE INTERÉS ==")
     val keywords = listOf("camera", "cam", "avm", "reverse", "back", "zlink", "carlink", "autokit", "carplay", "auto",
         "can", "car", "mcu", "radio", "bt", "music", "launcher", "settings", "factory", "nav")

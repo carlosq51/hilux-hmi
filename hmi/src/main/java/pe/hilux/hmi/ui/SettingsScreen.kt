@@ -120,3 +120,28 @@ private fun QualityRow(
         }
     }
 }
+
+/** Se muestra una sola vez: Android necesita permiso para que el HMI instale sus propias actualizaciones. */
+@Composable
+fun UpdatePermissionCard(version: String, onAllow: () -> Unit, onLater: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0xB305080C)).clickable(onClick = onLater), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.clip(RoundedCornerShape(22.dp)).background(Hmi.Panel).clickable(enabled = false) {}.padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("NUEVA VERSIÓN $version LISTA", color = Hmi.AccentCool, fontSize = 13.sp, letterSpacing = 3.sp)
+            Text("Para que el HMI se actualice solo, Android pide un permiso una única vez.",
+                color = Hmi.Text, fontSize = 18.sp)
+            Text("Toca \"Dar permiso\", activa \"Permitir de esta fuente\" y vuelve con Atrás. Se instala enseguida.",
+                color = Hmi.TextDim, fontSize = 14.sp)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Dar permiso", color = Color(0xFF06090D), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Hmi.AccentCool)
+                        .clickable(onClick = onAllow).padding(horizontal = 20.dp, vertical = 12.dp))
+                Text("Después", color = Hmi.Text, fontSize = 16.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF))
+                        .clickable(onClick = onLater).padding(horizontal = 20.dp, vertical = 12.dp))
+            }
+        }
+    }
+}

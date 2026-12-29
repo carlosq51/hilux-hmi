@@ -89,6 +89,7 @@ fun HomeScreen(
     musicSource: MusicSource = MusicSource.SPOTIFY,
     onPickSource: (MusicSource) -> Unit = { },
     onOpenRadio: () -> Unit = { },
+    onUpdate: () -> Unit = onOpenDiagnostics,
 ) {
     val context = LocalContext.current
     Box(
@@ -106,7 +107,7 @@ fun HomeScreen(
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
-            TopBar(state, updateVersion, onOpenDiagnostics, weather)
+            TopBar(state, updateVersion, onUpdate, weather)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 DriveColumn(state, Modifier.width(270.dp).fillMaxHeight())

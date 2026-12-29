@@ -29,7 +29,11 @@ data class TunerState(
     val muted: Boolean = false,
     /** false = vista previa: todavía no controla el sintonizador real (lo sigue usando la radio original). */
     val linked: Boolean = false,
-)
+    /** false = no sabemos la frecuencia exacta (la radio de fábrica no la informó): se muestra "--.-". */
+    val exact: Boolean = true,
+) {
+    val freqText: String get() = if (exact) band.format(khz) else if (band == Band.FM) "--.-" else "----"
+}
 
 /**
  * Control del sintonizador FM/AM. Hoy hay una sola implementación, [DemoTuner], que solo mueve la interfaz.
@@ -57,7 +61,8 @@ object Radio {
         val app = context.applicationContext
         val st = Stations(app)
         _stations = st
-        _tuner = DemoTuner(app, st)
+        // En el radio maneja la radio de fábrica; en el emulador o el celular queda como vista previa.
+        _tuner = FactoryTuner(app, st, DemoTuner(app, st))
     }
 
     fun tuner(context: Context): Tuner { init(context); return _tuner!! }

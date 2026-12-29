@@ -46,6 +46,8 @@ fun UpdateCard(
         UpdateState.UpToDate -> Triple("Versión $currentVersion · al día", "Buscar de nuevo", { scope.launch { updater.check() }; Unit })
         is UpdateState.Available -> Triple("Nueva versión ${s.release.version} disponible", "Descargar e instalar",
             { scope.launch { updater.downloadAndInstall(s.release) }; Unit })
+        is UpdateState.Ready -> Triple("Versión ${s.release.version} descargada", "Instalar",
+            { scope.launch { updater.installReady() }; Unit })
         is UpdateState.Downloading -> Triple("Descargando ${s.release.version}… ${(s.progress * 100).toInt()} %", null, {})
         UpdateState.Installing -> Triple("Instalando… confirma en pantalla", null, {})
         UpdateState.NeedsPermission -> Triple("Permite \"instalar apps desconocidas\" y vuelve", "Reintentar",
@@ -74,5 +76,23 @@ fun UpdateCard(
                 Box(Modifier.fillMaxWidth(s.progress.coerceIn(0f, 1f)).fillMaxHeight().background(accent))
             }
         }
+    }
+}
+
+/**
+ * Abre el diálogo de "¿Instalar actualización?" de Android que haya quedado pendiente, en cuanto la app está en
+ * pantalla. Va en la raíz de cada app.
+ */
+@Composable
+fun PendingInstallLauncher() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val resumed by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val pending by Updater.pendingConfirm.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(pending, resumed) {
+        val intent = pending ?: return@LaunchedEffect
+        if (!resumed.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
+        Updater.pendingConfirm.value = null
+        runCatching { context.startActivity(intent) }
     }
 }

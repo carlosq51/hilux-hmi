@@ -53,7 +53,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val updater = Updater(applicationContext, BuildConfig.UPDATE_REPO, "hilux-link.apk", BuildConfig.VERSION_NAME)
         setContent {
-            LaunchedEffect(Unit) { updater.check() }
+            // al abrir la app: si hay versión nueva la descarga y pide instalarla (un toque)
+            LaunchedEffect(Unit) {
+                val r = updater.check()
+                if (r is pe.hilux.update.UpdateState.Available && updater.prepare(r.release)) updater.installReady()
+            }
+            pe.hilux.update.PendingInstallLauncher()
             LinkScreen(updater, onStart = ::requestAndStart, onStop = ::stop, onCalibrate = ::calibrate,
                 onPreview = { startActivity(Intent(this, RadioPreviewActivity::class.java)) })
         }

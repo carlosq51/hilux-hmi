@@ -206,7 +206,7 @@ fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier, trailing: @Compo
                 Spacer(Modifier.width(8.dp))
                 CircleIcon(Icons.Rounded.SkipNext, 48.dp, "Emisora siguiente") { tuner.seek(true) }
                 Spacer(Modifier.width(20.dp))
-                Text(s.band.format(s.khz), color = Hmi.Text, fontSize = 34.sp, fontWeight = FontWeight.Light)
+                Text(s.freqText, color = Hmi.Text, fontSize = 34.sp, fontWeight = FontWeight.Light)
                 Spacer(Modifier.width(4.dp))
                 Text(s.band.unit, color = Hmi.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
@@ -319,12 +319,12 @@ fun RadioScreen(onClose: () -> Unit) {
                     Spacer(Modifier.width(32.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("SINTONIZANDO", color = Hmi.TextDim, fontSize = 13.sp, letterSpacing = 3.sp, fontWeight = FontWeight.SemiBold)
-                        Text(s.name ?: "Sin nombre", color = Hmi.Text, fontSize = 42.sp, fontWeight = FontWeight.Bold,
+                        Text(s.name ?: "Radio ${s.band.name}", color = Hmi.Text, fontSize = 42.sp, fontWeight = FontWeight.Bold,
                             maxLines = 2, lineHeight = 46.sp, overflow = TextOverflow.Ellipsis)
                         // sintonía fina: ‹ 97.3 MHz ›
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircleIcon(Icons.Rounded.ChevronLeft, 44.dp, "Bajar frecuencia") { tuner.step(false) }
-                            Text("  ${s.band.name} ${s.band.format(s.khz)} ${s.band.unit}  ", color = Color(0xFFCFD8E0), fontSize = 28.sp, fontWeight = FontWeight.Light)
+                            Text("  ${s.band.name} ${s.freqText} ${s.band.unit}  ", color = Color(0xFFCFD8E0), fontSize = 28.sp, fontWeight = FontWeight.Light)
                             CircleIcon(Icons.Rounded.ChevronRight, 44.dp, "Subir frecuencia") { tuner.step(true) }
                         }
                         Text(s.rds ?: "El texto RDS de la emisora aparecerá aquí", color = Hmi.TextDim, fontSize = 15.sp,
@@ -355,10 +355,11 @@ fun RadioScreen(onClose: () -> Unit) {
                     }
                 }
             }
-            if (!s.linked) {
+            run {
                 // Mientras no esté enlazado el sintonizador, el sonido sigue saliendo de la radio de fábrica.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Vista previa: aún no controla el sintonizador. El sonido sigue en la radio original.",
+                    Text(if (s.linked) "Conectada a la radio de fábrica: ⏮ ⏭ y pausa la controlan. La frecuencia exacta llega con el enlace completo."
+                        else "Vista previa: aún no controla el sintonizador. El sonido sigue en la radio original.",
                         color = Hmi.TextDim, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     Row(
                         Modifier.clip(RoundedCornerShape(12.dp)).background(Hmi.Panel)

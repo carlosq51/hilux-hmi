@@ -24,6 +24,8 @@ sealed interface UpdateState {
     data object UpToDate : UpdateState
     data class Available(val release: Release) : UpdateState
     data class Downloading(val release: Release, val progress: Float) : UpdateState
+    /** Ya descargada: falta instalar (un toque de confirmación en Android 11). */
+    data class Ready(val release: Release) : UpdateState
     data object Installing : UpdateState
     data object NeedsPermission : UpdateState
     data class Error(val message: String) : UpdateState
@@ -71,25 +73,49 @@ class Updater(
         Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
 
     suspend fun downloadAndInstall(release: Release) {
-        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            set(UpdateState.NeedsPermission)
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            return
-        }
-        try {
-            val file = withContext(Dispatchers.IO) { download(release) }
-            set(UpdateState.Installing)
-            withContext(Dispatchers.IO) { install(file) }
+        if (prepare(release)) installReady()
+    }
+
+    /** Descarga la versión nueva sin instalarla (no necesita permisos). true si quedó lista. */
+    suspend fun prepare(release: Release): Boolean {
+        val ready = readyRelease
+        if (ready?.version == release.version && apkFile().length() > 0) { set(UpdateState.Ready(release)); return true }
+        return try {
+            withContext(Dispatchers.IO) { download(release) }
+            readyRelease = release
+            set(UpdateState.Ready(release))
+            true
         } catch (e: Exception) {
             set(UpdateState.Error("Falló la descarga: ${e.message}"))
+            false
         }
     }
 
+    /** Instala lo descargado. Si falta el permiso de "instalar apps desconocidas", abre esa pantalla. */
+    suspend fun installReady() {
+        val release = readyRelease ?: return
+        if (!canInstall()) {
+            set(UpdateState.NeedsPermission)
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        try {
+            set(UpdateState.Installing)
+            withContext(Dispatchers.IO) { install(apkFile()) }
+        } catch (e: Exception) {
+            set(UpdateState.Ready(release))
+        }
+    }
+
+    private fun apkFile() = File(context.cacheDir, "update.apk")
+
     private fun download(release: Release): File {
-        val out = File(context.cacheDir, "update.apk")
+        val out = apkFile()
         var url = URL(release.apkUrl)
         var conn: HttpURLConnection
         // GitHub redirige a su CDN; se siguen las redirecciones manualmente (https→https)
@@ -147,6 +173,13 @@ class Updater(
 
     companion object {
         internal val sharedState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+        /** Versión ya descargada en caché, lista para instalar. */
+        @Volatile internal var readyRelease: Release? = null
+        /**
+         * Diálogo de confirmación de Android que quedó pendiente. Android 10+ no deja abrir pantallas desde
+         * segundo plano: si la descarga terminó con el HMI tapado (Android Auto encima), la app lo abre al volver.
+         */
+        val pendingConfirm = MutableStateFlow<Intent?>(null)
         internal fun set(s: UpdateState): UpdateState { sharedState.value = s; return s }
 
         /** Compara "0.10.2" con "0.9.0" numéricamente. */
