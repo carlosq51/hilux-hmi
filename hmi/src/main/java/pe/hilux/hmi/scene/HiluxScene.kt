@@ -110,11 +110,16 @@ class HiluxScene(
         private set
 
     /** Movimientos: la camioneta gira sobre sí misma como en una tornamesa de showroom, y saludo de luces. */
-    enum class Trick(val seconds: Float) { SHOWCASE(18f), SALUTE(2.6f), DONUT(4.2f) }
+    enum class Trick(val seconds: Float) { SHOWCASE(18f), SALUTE(2.6f), DONUT(4.2f), HOP(2.4f) }
 
     /** Lanza un movimiento (giro de showroom si [kind] es null). Se ignora durante la entrada o si ya hay uno en curso. */
     fun playTrick(kind: Trick? = null) {
-        requestedTrick = kind ?: (if (lastDoubleTap == Trick.SHOWCASE) Trick.DONUT else Trick.SHOWCASE).also { lastDoubleTap = it }
+        // doble toque: vuelta → trompo → saltito → vuelta…
+        requestedTrick = kind ?: when (lastDoubleTap) {
+            Trick.SHOWCASE -> Trick.DONUT
+            Trick.DONUT -> Trick.HOP
+            else -> Trick.SHOWCASE
+        }.also { lastDoubleTap = it }
     }
     @Volatile private var requestedTrick: Trick? = null
 
@@ -502,7 +507,7 @@ class HiluxScene(
 
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, px, 0f, pz)                // posición en el camino de entrada
-        Matrix.translateM(root, 0, 0f, groundY, 0f)          // pivote en el suelo
+        Matrix.translateM(root, 0, 0f, groundY + tLift, 0f)  // pivote en el suelo (+ salto)
         Matrix.rotateM(root, 0, yaw + carYaw + tYaw, 0f, 1f, 0f)   // rumbo en la curva (0 al llegar) + giro de showroom
         if (tDonut != 0f) {                                  // trompo: gira sobre el eje delantero, la cola barre
             Matrix.translateM(root, 0, frontAxle, 0f, 0f)
@@ -526,6 +531,7 @@ class HiluxScene(
     private var tPitch = 0f
     private var tYaw = 0f
     private var tDonut = 0f
+    private var tLift = 0f
     private var trickSmoke = 0f
     private var entrySkid = false
     private var lastDoubleTap: Trick = Trick.DONUT
@@ -539,7 +545,7 @@ class HiluxScene(
     private var skidPlayed = false
 
     private fun updateTrick(t: Float, dt: Float, introDone: Boolean) {
-        tPitch = 0f; lampBoost = 0f; tYaw = 0f; tDonut = 0f; trickSmoke = 0f
+        tPitch = 0f; lampBoost = 0f; tYaw = 0f; tDonut = 0f; trickSmoke = 0f; tLift = 0f
         if (!introDone) return
         if (trick == null) {
             val req = requestedTrick
@@ -551,12 +557,14 @@ class HiluxScene(
                 trick = req ?: when {
                     lightsOn && Random.nextFloat() < 0.35f -> Trick.SALUTE
                     Random.nextFloat() < 0.3f -> Trick.DONUT
+                    Random.nextFloat() < 0.25f -> Trick.HOP
                     else -> Trick.SHOWCASE
                 }
                 requestedTrick = null; trickT = 0f; showcaseGrab = trick == Trick.SHOWCASE
                 when (trick) {
                     Trick.SALUTE -> onSound?.invoke(Sfx.SALUTE)
-                    Trick.DONUT -> { onSound?.invoke(Sfx.REV); onSound?.invoke(Sfx.SKID) }
+                    Trick.DONUT -> { onSound?.invoke(Sfx.REV); onSound?.invoke(Sfx.SKID_LONG) }
+                    Trick.HOP -> onSound?.invoke(Sfx.REV)
                     else -> onSound?.invoke(Sfx.REV)
                 }
             } else return
@@ -574,6 +582,18 @@ class HiluxScene(
                 tDonut = 360f * easeInOutSine(p)
                 trickSmoke = sin(pi * p).coerceAtLeast(0f)
                 tPitch = 0.8f * sin(pi * p)                      // la cola se asienta al acelerar
+            }
+            Trick.HOP -> {                                     // saltito: despega, cae y rebota en la suspensión
+                val air = 0.42f
+                if (p < air) {
+                    val q = p / air
+                    tLift = 0.38f * sin(pi * q)
+                    tPitch = 3f * sin(pi * q) - 2f * q
+                } else {
+                    val a = (p - air) * tr.seconds
+                    tLift = -0.06f * exp(-a * 6f) * cos(a * 16f)
+                    tPitch = -2.5f * exp(-a * 5f) * cos(a * 11f)
+                }
             }
             Trick.SALUTE -> {                                  // dos cambios de luces y un cabeceo leve
                 val f = (p * 4f).toInt()

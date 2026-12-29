@@ -111,7 +111,7 @@ fun DiagnosticsScreen(updater: Updater?, appVersion: String, onClose: () -> Unit
         // Créditos de los modelos 3D (requisito de la licencia CC BY 4.0)
         Text(
             "Modelos 3D (CC BY 4.0): \"Toyota Hilux Revo Prerunner 2021\" por Asadawut.Kaewma · " +
-                "\"TOYOTA HILUX 2026\" por GARAGISTA (Sketchfab). Sonidos de motor: Joseph Sardin, BigSoundBank (CC0). Paisajes: HDRIs de Poly Haven (CC0) por Dario Barresi, Greg Zaal, Dimitrios Savva, Alexander Scholten, Adrian Kubasa y Jarod Guest. Clima: Open-Meteo.",
+                "\"TOYOTA HILUX 2026\" por GARAGISTA (Sketchfab). Sonidos de motor: Joseph Sardin; derrapes: Dorian Clair (BigSoundBank, CC0). Paisajes: HDRIs de Poly Haven (CC0) por Dario Barresi, Greg Zaal, Dimitrios Savva, Alexander Scholten, Adrian Kubasa y Jarod Guest. Clima: Open-Meteo.",
             color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp),
         )
         SelectionContainer {

@@ -4,7 +4,8 @@
   salute.wav   saludo: dos toques cortos de bocina + clic del relé, sincronizados con los destellos de faros
   lights.wav   clic del relé al encenderse los faros al anochecer
   thunder_near.wav / thunder_far.wav   trueno (cercano con chasquido / lejano, solo retumbo)
-  skid.wav     chirrido de llantas al derrapar y frenar en la llegada
+  skid.wav     derrape real (grabación CC0) en la entrada y la frenada
+  skid_long.wav  derrape largo para el trompo (dos grabaciones encadenadas)
 
 Uso: python fx_sounds.py [carpeta_salida] [grabación_acelerones.wav]
 """
@@ -138,21 +139,80 @@ def rev():
     return x * np.clip(t / 0.35, 0, 1) * np.clip((d - t) / 0.9, 0, 1) ** 1.2
 
 
-# ---------------- chirrido de llantas ----------------
+# ---------------- chirrido de llantas (grabaciones reales) ----------------
+# BigSoundBank, Dorian CLAIR, CC0: "Screeching Tires" #1 a #3
+#   https://bigsoundbank.com/screeching-tires-1-s2368.html  (…-2-s2369, …-3-s2370)  → tools/audio/source/23xx.wav
+SKID_SR = 44100          # el chirrido vive entre 1.5 y 9 kHz: a 22 kHz perdía el brillo
+
+
+def load_rec(path, sr_out):
+    with wave.open(path) as w:
+        rsr = w.getframerate(); ch = w.getnchannels()
+        rec = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
+    if ch > 1: rec = rec.reshape(-1, ch).mean(axis=1)
+    if rsr != sr_out:
+        fc = 0.45 * min(1.0, sr_out / rsr)
+        n = np.arange(-64, 65)
+        h = np.sinc(2 * fc * n) * np.hanning(len(n)); h /= h.sum()
+        rec = np.convolve(rec, h, mode="same")
+        tt = np.arange(int(len(rec) * sr_out / rsr)) * rsr / sr_out
+        rec = np.interp(tt, np.arange(len(rec)), rec)
+    return rec
+
+
+def onepole(x, fc, sr):
+    a = np.exp(-2 * np.pi * fc / sr)
+    y = np.empty_like(x); acc = 0.0
+    for i in range(len(x)):
+        acc = (1 - a) * x[i] + a * acc
+        y[i] = acc
+    return y
+
+
+def polish(x, sr, fade_in=0.02, fade_out=0.45):
+    """Limpieza de estudio: sin retumbo de viento (<140 Hz), sin aspereza (>10 kHz), compresión suave y fundidos."""
+    x = x - onepole(x, 140, sr)
+    x = onepole(onepole(x, 10000, sr), 10000, sr)
+    x = x / (np.max(np.abs(x)) + 1e-9)
+    x = np.tanh(1.8 * x) / np.tanh(1.8)                       # compresión suave: más cuerpo, sin picos
+    t = np.arange(len(x)) / sr
+    d = len(x) / sr
+    return x * np.clip(t / fade_in, 0, 1) * np.clip((d - t) / fade_out, 0, 1) ** 1.6
+
+
+def crossfade(a, b, sr, over):
+    n = int(over * sr)
+    w = np.linspace(0, np.pi / 2, n)
+    mid = a[-n:] * np.cos(w) + b[:n] * np.sin(w)                # potencia constante
+    return np.concatenate([a[:-n], mid, b[n:]])
+
+
+def rec(n, start, end):
+    x = load_rec(os.path.join(HERE, "source", f"{n}.wav"), SKID_SR)
+    return x[int(start * SKID_SR):int(end * SKID_SR)]
+
+
 def skid():
-    """La goma resbala sobre el asfalto: un tono agudo inestable (stick-slip) dentro de ruido de fricción."""
-    d = 1.7
-    t = secs(d)
-    env = np.clip(t / 0.08, 0, 1) * np.clip((d - t) / 0.5, 0, 1) ** 1.5
-    env *= 1 - 0.35 * np.clip((t - 0.9) / 0.6, 0, 1)                         # baja al perder velocidad
-    wob = np.cumsum(rng.standard_normal(len(t))) ; wob = lowpass(wob / (np.max(np.abs(wob)) + 1e-9), 6)
-    f = 1350 - 220 * (t / d) + 160 * wob                                      # el tono baja al frenar y tiembla
-    ph = 2 * np.pi * np.cumsum(f) / SR
-    tone = np.sin(ph) + 0.45 * np.sin(2 * ph + 0.3) + 0.2 * np.sin(3 * ph)
-    am = 0.7 + 0.3 * np.sin(2 * np.pi * 23 * t + 3 * wob)                     # vibración de la goma
-    noise = resonator(rng.standard_normal(len(t)), 1700, 2.5) * 3 + highpass(rng.standard_normal(len(t)), 3000) * 0.15
-    x = (tone * am * 0.8 + noise * 0.5) * env
-    return lowpass(x, 6000)
+    """Derrape corto (entrada y frenada): un derrape real de 4 llantas con su caída natural."""
+    return polish(rec(2368, 0.04, 2.15), SKID_SR, fade_out=0.6)
+
+
+def skid_long():
+    """Trompo (4.2 s): dos derrapes reales encadenados con fundido, para que el chirrido no se corte."""
+    a = rec(2369, 0.05, 1.95)
+    b = rec(2370, 0.12, 1.75)
+    c = rec(2368, 0.10, 2.15)
+    x = crossfade(crossfade(a, b, SKID_SR, 0.3), c, SKID_SR, 0.35)
+    return polish(x, SKID_SR, fade_out=0.8)
+
+
+def save_hq(name, x, sr, peak=0.85):
+    x = x - np.mean(x)
+    x = x / (np.max(np.abs(x)) + 1e-9) * peak
+    with wave.open(os.path.join(OUT, name), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+    print(name, f"{len(x) / sr:.2f}s")
 
 
 os.makedirs(OUT, exist_ok=True)
@@ -167,4 +227,5 @@ save("salute.wav", place(2.2, [
 save("thunder_near.wav", thunder(True), 0.9)
 save("thunder_far.wav", thunder(False), 0.7)
 save("rev.wav", rev(), 0.8)
-save("skid.wav", skid(), 0.7)
+save_hq("skid.wav", skid(), SKID_SR, 0.8)
+save_hq("skid_long.wav", skid_long(), SKID_SR, 0.8)

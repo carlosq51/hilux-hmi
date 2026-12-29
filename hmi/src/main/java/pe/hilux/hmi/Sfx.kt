@@ -12,7 +12,8 @@ enum class Sfx(val file: String, val volume: Float) {
     REV("sounds/rev.wav", 0.75f),              // vuelta de cámara: dos acelerones
     SALUTE("sounds/salute.wav", 0.7f),         // saludo: bocina corta + relé
     LIGHTS("sounds/lights.wav", 0.5f),         // faros que se encienden al anochecer
-    SKID("sounds/skid.wav", 0.4f),             // derrape al frenar en la llegada
+    SKID("sounds/skid.wav", 0.5f),             // derrape real (CC0) en la entrada y al frenar
+    SKID_LONG("sounds/skid_long.wav", 0.5f),   // derrape largo del trompo
     THUNDER_NEAR("sounds/thunder_near.wav", 0.8f),
     THUNDER_FAR("sounds/thunder_far.wav", 0.6f);
 

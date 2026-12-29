@@ -35,4 +35,5 @@ Fondos y luz ambiente de la escena, generados con `tools/blender/make_scenery.py
 
 - Motor de la entrada: "Big diesel engine" (#0967) por Joseph Sardin, [BigSoundBank](https://bigsoundbank.com/big-diesel-engine-s0967.html), CC0. Procesado con `tools/audio/intro_sound.py` (cambio de rpm, distancia, chime sintetizado).
 - Acelerón de la vuelta de cámara: "Truck engine, small accelerations" (#1146) por Joseph Sardin, [BigSoundBank](https://bigsoundbank.com/truck-engine-small-accelerations-s1146.html), CC0. Recortado con `tools/audio/fx_sounds.py`.
+- Derrapes (entrada, frenada y trompo): "Screeching Tires" #1, #2 y #3 (#2368, #2369, #2370) por Dorian Clair, [BigSoundBank](https://bigsoundbank.com/screeching-tires-1-s2368.html), CC0. Limpiados y encadenados con `tools/audio/fx_sounds.py`.
 - Bocina del saludo, relé de los faros y truenos: sintetizados con `tools/audio/fx_sounds.py`.
