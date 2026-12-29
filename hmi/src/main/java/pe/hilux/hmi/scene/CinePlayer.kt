@@ -299,14 +299,15 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
             when {
                 s.mode == 2 && hasFrame && s.clip != null -> {
                     GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-                    drawQuad(progVideo, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, s.clip, s.alpha)
+                    drawQuad(progVideo, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, s.clip, s.alpha,
+                        if (s.clip.file.contains("night")) K_NIGHT else K_DAY)
                 }
                 s.mode >= 1 -> {
                     // fundido día/noche exacto: suma de las dos imágenes premultiplicadas sobre transparente
                     GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
                     val day = clips.getValue("rest_day"); val nightC = clips.getValue("rest_night")
-                    if (s.night < 0.999f) drawQuad(progStill, GLES20.GL_TEXTURE_2D, stills[0], day, s.alpha * (1f - s.night))
-                    if (s.night > 0.001f) drawQuad(progStill, GLES20.GL_TEXTURE_2D, stills[1], nightC, s.alpha * s.night)
+                    if (s.night < 0.999f) drawQuad(progStill, GLES20.GL_TEXTURE_2D, stills[0], day, s.alpha * (1f - s.night), K_DAY)
+                    if (s.night > 0.001f) drawQuad(progStill, GLES20.GL_TEXTURE_2D, stills[1], nightC, s.alpha * s.night, K_NIGHT)
                 }
             }
         }
@@ -314,7 +315,7 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
     }
 
     /** Ubica el rectángulo del render (1280x800) en la vista: el 3D usa el mismo campo de visión vertical. */
-    private fun drawQuad(prog: Int, target: Int, tex: Int, c: Clip, a: Float) {
+    private fun drawQuad(prog: Int, target: Int, tex: Int, c: Clip, a: Float, k: FloatArray) {
         val s = viewH / renderH
         val x0 = viewW / 2f + (c.x - renderW / 2f) * s
         val y0 = viewH / 2f + (c.y - renderH / 2f) * s
@@ -335,6 +336,7 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
         GLES20.glBindTexture(target, tex)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(prog, "uTex"), 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uAlpha"), a)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(prog, "uK"), 1, k, 0)
         val m = GLES20.glGetUniformLocation(prog, "uTexMatrix")
         if (m >= 0) GLES20.glUniformMatrix4fv(m, 1, false, texMatrix, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -376,6 +378,11 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
     private companion object {
         const val TAG = "CinePlayer"
 
+        // Ajuste de color para que el video calce con el 3D en vivo (Filament): multiplicador por canal medido píxel a
+        // píxel en la misma pose. De día el render sale un poco más claro; de noche, con demasiado azul de luna.
+        val K_DAY = floatArrayOf(0.94f, 0.945f, 0.93f)
+        val K_NIGHT = floatArrayOf(0.92f, 0.875f, 0.735f)
+
         // aPos en NDC; vUv 0..1 sobre el rectángulo con v = 0 arriba
         const val VERTEX = """
             attribute vec2 aPos;
@@ -391,8 +398,9 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
             precision mediump float;
             uniform sampler2D uTex;
             uniform float uAlpha;
+            uniform vec3 uK;
             varying vec2 vUv;
-            void main() { gl_FragColor = texture2D(uTex, vUv) * uAlpha; }
+            void main() { vec4 t = texture2D(uTex, vUv); gl_FragColor = vec4(t.rgb * uK, t.a) * uAlpha; }
         """
 
         // Color premultiplicado en la mitad de arriba, alfa (gris) en la de abajo. En coordenadas de textura (t = 1 arriba):
@@ -403,13 +411,14 @@ class CinePlayer(context: Context, private val view: TextureView) : TextureView.
             uniform samplerExternalOES uTex;
             uniform mat4 uTexMatrix;
             uniform float uAlpha;
+            uniform vec3 uK;
             varying vec2 vUv;
             void main() {
                 vec2 c = (uTexMatrix * vec4(vUv.x, 1.0 - vUv.y * 0.5, 0.0, 1.0)).xy;
                 vec2 a = (uTexMatrix * vec4(vUv.x, 0.5 - vUv.y * 0.5, 0.0, 1.0)).xy;
                 vec3 rgb = texture2D(uTex, c).rgb;
                 float al = clamp((texture2D(uTex, a).g - 0.03) / 0.94, 0.0, 1.0);
-                gl_FragColor = vec4(min(rgb, vec3(al)), al) * uAlpha;   // el color ya viene premultiplicado
+                gl_FragColor = vec4(min(rgb, vec3(al)) * uK, al) * uAlpha;   // el color ya viene premultiplicado
             }
         """
     }

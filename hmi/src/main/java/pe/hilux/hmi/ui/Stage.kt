@@ -175,6 +175,8 @@ fun VehicleStage(
                 }
             }
 
+            // En el emulador con GPU del PC (-gpu host) se fuerza con: adb shell touch /data/local/tmp/hmi_force3d
+            val gl3dOk = remember { android.os.Build.HARDWARE != "ranchu" || java.io.File("/data/local/tmp/hmi_force3d").exists() }
             // Al cambiar de modelo se recrea la vista 3D (y se libera la anterior).
             key(model) {
                 val holder = remember { arrayOfNulls<HiluxScene>(1) }
@@ -182,7 +184,7 @@ fun VehicleStage(
                     factory = { ctx ->
                         TextureView(ctx).also { tv ->
                             // El GL del emulador de Android (ranchu) se cae con los shaders de Filament: ahí se omite el 3D.
-                            if (android.os.Build.HARDWARE != "ranchu") {
+                            if (gl3dOk) {
                                 val s = HiluxScene(ctx, tv, HiluxScene.MODELS[model] ?: HiluxScene.DEFAULT_MODEL, quality3d)
                                 s.enableTouchOrbit()
                                 s.onIntroStart = { IntroSound.play(ctx) }
@@ -203,7 +205,7 @@ fun VehicleStage(
             }
 
             // Modo cine (Hilux 2026): videos pre-renderizados encima del 3D, en su propia vista transparente
-            if (model == "2026" && remember { GraphicsQuality.loadCine(context) } && android.os.Build.HARDWARE != "ranchu") {
+            if (model == "2026" && remember { GraphicsQuality.loadCine(context) } && gl3dOk) {
                 key(model) {
                     val cineHolder = remember { arrayOfNulls<CinePlayer>(1) }
                     AndroidView(
