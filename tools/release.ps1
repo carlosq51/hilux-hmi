@@ -14,6 +14,11 @@ $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
 if (-not $gh) { $gh = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter gh.exe | Select-Object -First 1 -ExpandProperty FullName }
 if (-not (Test-Path 'keystore\keystore.properties')) { throw 'Falta keystore\keystore.properties: sin la llave las apps no se podrán actualizar.' }
 
+# 0. Pruebas automáticas (antes de tocar la versión: si fallan no se publica nada)
+$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot'
+& .\gradlew.bat :hmi:testReleaseUnitTest --console=plain -q
+if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas: no se publica' }
+
 # 1. Subir versión (versionCode +1)
 $propsPath = Join-Path $root 'gradle.properties'
 $props = [System.IO.File]::ReadAllLines($propsPath, [System.Text.Encoding]::UTF8)

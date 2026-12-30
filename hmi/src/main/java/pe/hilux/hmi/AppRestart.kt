@@ -14,6 +14,7 @@ import android.os.Process
  */
 fun Context.restartCurrentScreen() {
     val activity = findActivity() ?: return
+    SafeMode.cleanExit(activity)      // reinicio a propósito: no es una falla
     val intent = Intent(activity, activity.javaClass)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     activity.startActivity(intent)

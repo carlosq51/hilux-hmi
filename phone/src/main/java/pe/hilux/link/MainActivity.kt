@@ -90,7 +90,7 @@ private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit
         Spacer(Modifier.height(8.dp))
         val (statusText, statusColor) = when {
             !s.running -> "Detenido" to Dim
-            s.clients > 0 -> "Conectado al radio" to Ok
+            s.clients > 0 -> "Conectado al radio${s.via?.let { " por $it" } ?: ""}" to Ok
             else -> "Esperando al radio…" to Cool
         }
         Text(statusText, color = statusColor, fontSize = 16.sp)
@@ -139,7 +139,7 @@ private fun LinkScreen(updater: Updater, onStart: () -> Unit, onStop: () -> Unit
         UpdateCard(updater, BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
         Spacer(Modifier.height(20.dp))
         Text(
-            "1. Activa el hotspot del celular y conecta el radio.\n" +
+            "1. Toca Iniciar enlace. Se conecta solo: por CarPlay, por el hotspot del celular o por Bluetooth.\n" +
                 "2. Pon el celular fijo en su soporte.\n" +
                 "3. Con la camioneta en plano, toca Calibrar.",
             color = Dim, fontSize = 13.sp, textAlign = TextAlign.Start, lineHeight = 20.sp,

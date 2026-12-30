@@ -39,6 +39,8 @@ data class LinkStatus(
     val pitch: Float = 0f,
     val roll: Float = 0f,
     val calibrated: Boolean = false,
+    /** Por dónde está conectado el radio: "WiFi (hotspot)", "red de CarPlay", "Bluetooth". */
+    val via: String? = null,
 )
 
 /**
@@ -56,7 +58,7 @@ class LinkService : Service(), SensorEventListener {
      * (WiFi que se corta, radio apagado sin cerrar la conexión) no traba el envío a los demás ni a la conexión
      * nueva del mismo radio. Si su cola se llena (unos 3 s sin poder escribir), se le da por muerto.
      */
-    private class Client(val input: java.io.InputStream, val output: java.io.OutputStream, val close: () -> Unit) {
+    private class Client(val input: java.io.InputStream, val output: java.io.OutputStream, val via: String = "WiFi (hotspot)", val close: () -> Unit) {
         val queue = LinkedBlockingQueue<ByteArray>(64)
         @Volatile var alive = true
     }
@@ -154,7 +156,8 @@ class LinkService : Service(), SensorEventListener {
                         val socket = ss.accept()
                         socket.tcpNoDelay = true
                         socket.keepAlive = true
-                        addClient(Client(socket.getInputStream(), socket.getOutputStream()) { socket.close() })
+                        val via = if (socket.inetAddress.isLoopbackAddress) "vista previa" else "WiFi (hotspot)"
+                        addClient(Client(socket.getInputStream(), socket.getOutputStream(), via) { socket.close() })
                     }
                 }
             } catch (_: Exception) {
@@ -180,7 +183,7 @@ class LinkService : Service(), SensorEventListener {
                     btServer = ss
                     while (running) {
                         val s = ss.accept()
-                        addClient(Client(s.inputStream, s.outputStream) { s.close() })
+                        addClient(Client(s.inputStream, s.outputStream, "Bluetooth") { s.close() })
                     }
                 }
             } catch (_: Exception) {
@@ -215,7 +218,7 @@ class LinkService : Service(), SensorEventListener {
                     socket.connect(InetSocketAddress(gw, PORT), 2000)
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
-                    addClient(Client(socket.getInputStream(), socket.getOutputStream()) { socket.close() })
+                    addClient(Client(socket.getInputStream(), socket.getOutputStream(), "red de CarPlay") { socket.close() })
                     wait = 3000L
                     break
                 } catch (_: Exception) {
@@ -309,7 +312,7 @@ class LinkService : Service(), SensorEventListener {
 
     private fun publish() {
         val (pitch, roll) = currentAngles()
-        _status.value = LinkStatus(running, clients.size, pitch, roll, tilt != null)
+        _status.value = LinkStatus(running, clients.size, pitch, roll, tilt != null, clients.firstOrNull()?.via)
     }
 
     private fun notification(): Notification {

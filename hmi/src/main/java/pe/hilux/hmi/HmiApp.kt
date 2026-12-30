@@ -146,6 +146,20 @@ fun HmiApp(
         pe.hilux.update.PendingInstallLauncher()
     }
 
+    // Seguridad al manejar: Ajustes, Diagnóstico y Aplicaciones solo con el auto detenido (GPS). Se bloquea sobre
+    // 10 km/h y se libera bajo 5 km/h (para que no parpadee en el tráfico); si estaban abiertas, se cierran.
+    var driving by remember { mutableStateOf(false) }
+    LaunchedEffect(state.speedKmh) {
+        driving = if (driving) state.speedKmh > 5f else state.speedKmh > 10f
+        if (driving) { showSettings = false; showDiag = false; showDrawer = false }
+    }
+    val whenStopped: (() -> Unit) -> () -> Unit = { open ->
+        {
+            if (driving) android.widget.Toast.makeText(ctx, "Disponible con la camioneta detenida", android.widget.Toast.LENGTH_SHORT).show()
+            else open()
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Hmi.Background)) {
         HomeScreen(
             state = state,
@@ -153,9 +167,9 @@ fun HmiApp(
             updateVersion = readyVersion ?: (update as? UpdateState.Available)?.release?.version,
             onUpdate = { if (readyVersion != null) installNow() else showDiag = true },
             weather = weatherUi,
-            onOpenDrawer = { showDrawer = true },
-            onOpenDiagnostics = { showDiag = true },
-            onOpenSettings = { showSettings = true },
+            onOpenDrawer = whenStopped { showDrawer = true },
+            onOpenDiagnostics = whenStopped { showDiag = true },
+            onOpenSettings = whenStopped { showSettings = true },
             nowPlaying = nowPlaying,
             mediaHint = mediaHint,
             onMediaCommand = { n, c -> if (n.fromPhone) pe.hilux.hmi.media.PhoneMedia.send(c) else localMedia.command(c) },

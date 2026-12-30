@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hideSystemBars()
+        pe.hilux.hmi.SafeMode.onStart(applicationContext)   // antes de crear el 3D
         // Como launcher, "atrás" no debe sacarnos de la pantalla de inicio.
         onBackPressedDispatcher.addCallback(this) { }
 

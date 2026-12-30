@@ -7,6 +7,7 @@ plugins {
 // Interfaz del radio (pantalla de inicio, 3D, clima, datos del vehículo).
 // La usan la app del radio (:app) y la "Vista del radio" de Hilux Link (:phone).
 android {
+    testOptions { unitTests.isReturnDefaultValues = true }
     namespace = "pe.hilux.hmi.core"
     compileSdk = 35
 
@@ -26,6 +27,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     api(project(":updater"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
