@@ -1,5 +1,8 @@
 package pe.hilux.hmi.vehicle
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
@@ -15,52 +18,108 @@ import pe.hilux.hmi.media.PhoneMedia
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
+import kotlin.concurrent.thread
 
 /**
  * Enlace con la app "Hilux Link" del celular.
- * El celular es el hotspot, así que es la puerta de enlace de la red WiFi del radio:
- * el radio se conecta a <gateway>:5005 y recibe una línea JSON por muestra:
+ * Por WiFi (el celular es el hotspot: el radio se conecta a <gateway>:5005) o, si no hay, por Bluetooth (RFCOMM
+ * con un celular emparejado). En los dos casos recibe una línea JSON por muestra:
  *   {"v":1,"pitch":-2.1,"roll":0.4}
  */
 class PhoneLink(private val context: Context, private val fixedHost: String? = null) {
 
+    /** Una conexión abierta con el celular, por WiFi o por Bluetooth. */
+    private class Conn(val input: java.io.InputStream, val output: java.io.OutputStream, val close: () -> Unit)
+
     val readings: Flow<PhoneReading> = flow {
         while (currentCoroutineContext().isActive) {
-            val gateway = fixedHost ?: findGateway()
-            if (gateway == null) {
+            val conn = openWifi() ?: openBluetooth()
+            if (conn == null) {
                 emit(PhoneReading())
                 delay(3000)
                 continue
             }
-            try {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress(gateway, PORT), 3000)
-                    socket.soTimeout = 4000 // el celular manda 20 líneas por segundo: 4 s sin nada = se cayó, reconectar
-                    socket.keepAlive = true
-                    socket.tcpNoDelay = true
-                    val reader = socket.getInputStream().bufferedReader()
-                    PhoneMedia.output = socket.getOutputStream()      // botones de música hacia el celular
-                    while (currentCoroutineContext().isActive) {
-                        val line = reader.readLine() ?: break
-                        // una línea dañada se descarta; antes cortaba toda la conexión
-                        val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
-                        if (json.optString("t") == "media") { PhoneMedia.receive(json); continue }
-                        emit(
-                            PhoneReading(
-                                connected = true,
-                                pitchDeg = json.optDouble("pitch", 0.0).toFloat(),
-                                rollDeg = json.optDouble("roll", 0.0).toFloat(),
-                            )
-                        )
+            // El celular manda 20 líneas por segundo: 4 s sin nada = se cayó, reconectar (el Bluetooth no tiene
+            // tiempo de espera propio, así que lo vigila un hilo).
+            val lastLine = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+            val watchdog = thread(name = "link-watchdog", isDaemon = true) {
+                try {
+                    while (true) {
+                        Thread.sleep(1000)
+                        if (System.currentTimeMillis() - lastLine.get() > 4000) { runCatching { conn.close() }; break }
                     }
+                } catch (_: InterruptedException) {}
+            }
+            try {
+                val reader = conn.input.bufferedReader()
+                PhoneMedia.output = conn.output      // botones de música hacia el celular
+                while (currentCoroutineContext().isActive) {
+                    val line = reader.readLine() ?: break
+                    lastLine.set(System.currentTimeMillis())
+                    // una línea dañada se descarta; antes cortaba toda la conexión
+                    val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    if (json.optString("t") == "media") { PhoneMedia.receive(json); continue }
+                    emit(
+                        PhoneReading(
+                            connected = true,
+                            pitchDeg = json.optDouble("pitch", 0.0).toFloat(),
+                            rollDeg = json.optDouble("roll", 0.0).toFloat(),
+                        )
+                    )
                 }
             } catch (_: Exception) {
+            } finally {
+                watchdog.interrupt()
+                runCatching { conn.close() }
             }
             PhoneMedia.disconnected()
             emit(PhoneReading())
             delay(1000)
         }
     }.flowOn(Dispatchers.IO)
+
+    /** WiFi: el celular es el hotspot, o sea la puerta de enlace. */
+    private fun openWifi(): Conn? {
+        val gateway = fixedHost ?: findGateway() ?: return null
+        return runCatching {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(gateway, PORT), 3000)
+                socket.keepAlive = true
+                socket.tcpNoDelay = true
+                Conn(socket.getInputStream(), socket.getOutputStream()) { socket.close() }
+            } catch (e: Exception) { socket.close(); throw e }
+        }.getOrNull()
+    }
+
+    /**
+     * Bluetooth: con CarPlay / Android Auto inalámbrico el celular deja el hotspot, pero sigue emparejado con el
+     * radio. Se prueba el servicio "Hilux Link" en los celulares emparejados, primero el último que funcionó.
+     */
+    @SuppressLint("MissingPermission")
+    private fun openBluetooth(): Conn? {
+        if (fixedHost != null) return null
+        val adapter = runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull() ?: return null
+        val devices = runCatching { if (adapter.isEnabled) adapter.bondedDevices.toList() else emptyList() }.getOrDefault(emptyList())
+        if (devices.isEmpty()) return null
+        val prefs = context.getSharedPreferences("link", Context.MODE_PRIVATE)
+        val last = prefs.getString("bt_last", null)
+        val candidates = devices
+            .filter { it.address == last || it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE }
+            .sortedBy { if (it.address == last) 0 else 1 }
+        runCatching { adapter.cancelDiscovery() }
+        for (d in candidates) {
+            val sock = runCatching { d.createInsecureRfcommSocketToServiceRecord(BT_UUID) }.getOrNull() ?: continue
+            try {
+                sock.connect()
+                prefs.edit().putString("bt_last", d.address).apply()
+                return Conn(sock.inputStream, sock.outputStream) { sock.close() }
+            } catch (_: Exception) {
+                runCatching { sock.close() }
+            }
+        }
+        return null
+    }
 
     private fun findGateway(): String? {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -75,5 +134,7 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
 
     companion object {
         const val PORT = 5005
+        /** Igual que en Hilux Link (LinkService.BT_UUID). */
+        val BT_UUID: java.util.UUID = java.util.UUID.fromString("5a6c1e2b-8f3d-4c71-9b0e-48494c555831")
     }
 }

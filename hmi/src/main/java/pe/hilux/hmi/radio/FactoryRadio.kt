@@ -61,8 +61,21 @@ class FactoryRadio(context: Context) {
         val c = controller()
         if (c != null) {
             if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
-        } else broadcastKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        } else if (!command(CMD_PLAY)) broadcastKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
     }
+
+    /** Enciende la radio de fábrica en segundo plano (sin abrir su pantalla), si no está sonando. */
+    fun ensurePlaying() {
+        if (session()?.playing != true) command(CMD_PLAY)
+    }
+
+    /**
+     * Orden a su servicio, la misma que usa su widget del escritorio ("com.imotor.fmam.ACTION_START_COMMAND" con
+     * CMD_NAME): no abre la pantalla de la radio de fábrica.
+     */
+    fun command(cmd: Int): Boolean = runCatching {
+        ctx.startService(Intent(ACTION_COMMAND).setComponent(ComponentName(PKG, SERVICE)).putExtra("CMD_NAME", cmd)) != null
+    }.getOrDefault(false)
 
     private fun send(code: Int, viaSession: (MediaController.TransportControls) -> Unit) {
         val c = controller()
@@ -128,6 +141,9 @@ class FactoryRadio(context: Context) {
     companion object {
         const val PKG = "com.imotor.fmam"
         const val RECEIVER = "com.imotor.radiosupport.radio.receiver.MediaButtonIntentReceiver"
+        const val SERVICE = "com.imotor.radiosupport.radio.RadioService"
+        const val ACTION_COMMAND = "com.imotor.fmam.ACTION_START_COMMAND"
+        const val CMD_PLAY = 4
     }
 }
 
@@ -205,7 +221,7 @@ class FactoryTuner(context: Context, private val stations: Stations, private val
         val im = imotor
         when {
             !radio.installed -> demo.seek(up)
-            im != null -> im.seek(up)
+            im != null -> { radio.ensurePlaying(); im.seek(up) }
             up -> radio.next()
             else -> radio.previous()
         }
@@ -217,7 +233,7 @@ class FactoryTuner(context: Context, private val stations: Stations, private val
         val im = imotor
         when {
             !radio.installed -> demo.step(up)
-            im != null -> im.fineTune(up)
+            im != null -> { radio.ensurePlaying(); im.fineTune(up) }
             else -> notYet()
         }
     }
@@ -240,6 +256,7 @@ class FactoryTuner(context: Context, private val stations: Stations, private val
             raw = k
             imBand = if (ImotorRadio.isAm(cur)) cur else ImotorRadio.BAND_MW1
         }
+        radio.ensurePlaying()
         im.play(imBand, raw)
     }
 

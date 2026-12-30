@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Enlace por Bluetooth con el radio (cuando el WiFi lo usa CarPlay / Android Auto inalámbrico) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <application
         android:allowBackup="false"
@@ -38,7 +41,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Envía la inclinación del celular al radio del auto por WiFi" />
+                android:value="Envía la inclinación del celular al radio del auto por WiFi o Bluetooth" />
         </service>
         <provider
             android:name="androidx.core.content.FileProvider"

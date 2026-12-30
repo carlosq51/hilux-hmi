@@ -47,7 +47,8 @@ private val Red = Color(0xFFE5333B)
 
 class MainActivity : ComponentActivity() {
 
-    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { start() }
+    // Notificaciones (Android 13+) y Bluetooth (Android 12+, para el enlace sin WiFi); si se niega alguno igual arranca.
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +66,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAndStart() {
-        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else start()
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (wanted.isEmpty()) start() else permissions.launch(wanted.toTypedArray())
     }
 
     private fun start() = ContextCompat.startForegroundService(this, Intent(this, LinkService::class.java))

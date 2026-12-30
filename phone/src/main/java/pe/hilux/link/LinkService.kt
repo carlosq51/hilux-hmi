@@ -43,8 +43,8 @@ data class LinkStatus(
 
 /**
  * Servicio en primer plano: lee la gravedad, calcula la inclinación y la envía a los radios
- * conectados (TCP, puerto 5005, una línea JSON cada 50 ms). El celular es el hotspot, así que
- * el radio lo encuentra como su puerta de enlace.
+ * conectados (una línea JSON cada 50 ms), por WiFi (TCP 5005: el celular es el hotspot y el radio lo encuentra
+ * como su puerta de enlace) o por Bluetooth (RFCOMM, cuando el WiFi lo ocupa CarPlay / Android Auto).
  */
 class LinkService : Service(), SensorEventListener {
 
@@ -56,10 +56,11 @@ class LinkService : Service(), SensorEventListener {
      * (WiFi que se corta, radio apagado sin cerrar la conexión) no traba el envío a los demás ni a la conexión
      * nueva del mismo radio. Si su cola se llena (unos 3 s sin poder escribir), se le da por muerto.
      */
-    private class Client(val socket: Socket) {
+    private class Client(val input: java.io.InputStream, val output: java.io.OutputStream, val close: () -> Unit) {
         val queue = LinkedBlockingQueue<ByteArray>(64)
         @Volatile var alive = true
     }
+    private var btServer: android.bluetooth.BluetoothServerSocket? = null
     private val clients = CopyOnWriteArrayList<Client>()
     @Volatile private var running = false
 
@@ -98,6 +99,7 @@ class LinkService : Service(), SensorEventListener {
 
         media = MediaSessions(this).also { it.start() }
         thread(name = "link-accept") { acceptLoop() }
+        thread(name = "link-bt") { btAcceptLoop() }
         thread(name = "link-send") { sendLoop() }
         publish()
         return START_STICKY
@@ -108,7 +110,8 @@ class LinkService : Service(), SensorEventListener {
         sensors.unregisterListener(this)
         media?.stop()
         runCatching { server?.close() }
-        clients.forEach { runCatching { it.socket.close() } }
+        runCatching { btServer?.close() }
+        clients.forEach { runCatching { it.close() } }
         clients.clear()
         wakeLock?.let { if (it.isHeld) it.release() }
         _status.value = LinkStatus(calibrated = tilt != null)
@@ -146,7 +149,12 @@ class LinkService : Service(), SensorEventListener {
                     ss.reuseAddress = true                  // antes de bind, si no no tiene efecto
                     ss.bind(InetSocketAddress(PORT))
                     server = ss
-                    while (running) addClient(ss.accept())
+                    while (running) {
+                        val socket = ss.accept()
+                        socket.tcpNoDelay = true
+                        socket.keepAlive = true
+                        addClient(Client(socket.getInputStream(), socket.getOutputStream()) { socket.close() })
+                    }
                 }
             } catch (_: Exception) {
                 if (running) Thread.sleep(1000)
@@ -154,15 +162,38 @@ class LinkService : Service(), SensorEventListener {
         }
     }
 
-    private fun addClient(socket: Socket) {
-        socket.tcpNoDelay = true
-        socket.keepAlive = true
-        val client = Client(socket)
+    /**
+     * Bluetooth: cuando CarPlay / Android Auto inalámbrico se queda con el WiFi del celular ya no hay hotspot,
+     * pero el celular sigue emparejado con el radio. El radio se conecta a este servicio RFCOMM y recibe
+     * exactamente las mismas líneas que por WiFi.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun btAcceptLoop() {
+        while (running) {
+            try {
+                val adapter = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                val allowed = Build.VERSION.SDK_INT < 31 ||
+                    checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (adapter == null || !adapter.isEnabled || !allowed) { Thread.sleep(5000); continue }
+                adapter.listenUsingInsecureRfcommWithServiceRecord("Hilux Link", BT_UUID).use { ss ->
+                    btServer = ss
+                    while (running) {
+                        val s = ss.accept()
+                        addClient(Client(s.inputStream, s.outputStream) { s.close() })
+                    }
+                }
+            } catch (_: Exception) {
+                if (running) Thread.sleep(2000)
+            }
+        }
+    }
+
+    private fun addClient(client: Client) {
         clients += client
         send(client, PhoneMedia.encode(media?.now?.value, withArt = true).toByteArray())   // lo que suena, con carátula
         thread(name = "link-write") {
             try {
-                val out = socket.getOutputStream()
+                val out = client.output
                 while (running && client.alive) {
                     val bytes = client.queue.poll(1, TimeUnit.SECONDS) ?: continue
                     out.write(bytes)
@@ -181,7 +212,7 @@ class LinkService : Service(), SensorEventListener {
     /** Botones de música que manda el radio: {"cmd":"NEXT"} → a la app que está sonando en el celular. */
     private fun readCommands(client: Client) {
         runCatching {
-            val reader = client.socket.getInputStream().bufferedReader()
+            val reader = client.input.bufferedReader()
             while (running && client.alive) {
                 val line = reader.readLine() ?: break
                 val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
@@ -211,7 +242,7 @@ class LinkService : Service(), SensorEventListener {
     private fun drop(client: Client) {
         if (!client.alive) return
         client.alive = false
-        runCatching { client.socket.close() }
+        runCatching { client.close() }
         clients.remove(client)
         publish()
     }
@@ -259,6 +290,8 @@ class LinkService : Service(), SensorEventListener {
 
     companion object {
         const val PORT = 5005
+        /** Servicio Bluetooth del enlace (el mismo en el radio). */
+        val BT_UUID: java.util.UUID = java.util.UUID.fromString("5a6c1e2b-8f3d-4c71-9b0e-48494c555831")
         const val ACTION_CALIBRATE = "pe.hilux.link.CALIBRATE"
         const val ACTION_STOP = "pe.hilux.link.STOP"
         private const val CHANNEL = "link"
