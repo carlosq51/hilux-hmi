@@ -33,7 +33,8 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
 
     val readings: Flow<PhoneReading> = flow {
         while (currentCoroutineContext().isActive) {
-            val conn = openWifi() ?: openBluetooth()
+            startServer()
+            val conn = openWifi() ?: openIncoming() ?: openBluetooth()
             if (conn == null) {
                 emit(PhoneReading())
                 delay(3000)
@@ -93,6 +94,19 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
     }
 
     /**
+     * Red de CarPlay / Android Auto inalámbrico: ahí el radio es el que da el WiFi y el celular se conecta a él,
+     * así que es Hilux Link el que llama al radio (a su puerta de enlace, puerto 5005). Se atiende aquí.
+     */
+    private fun openIncoming(): Conn? {
+        while (true) {
+            val s = incoming.poll() ?: return null
+            if (s.isClosed) continue
+            runCatching { s.tcpNoDelay = true; s.keepAlive = true }
+            return runCatching { Conn(s.getInputStream(), s.getOutputStream()) { s.close() } }.getOrNull() ?: continue
+        }
+    }
+
+    /**
      * Bluetooth: con CarPlay / Android Auto inalámbrico el celular deja el hotspot, pero sigue emparejado con el
      * radio. Se prueba el servicio "Hilux Link" en los celulares emparejados, primero el último que funcionó.
      */
@@ -134,6 +148,32 @@ class PhoneLink(private val context: Context, private val fixedHost: String? = n
 
     companion object {
         const val PORT = 5005
+        private val incoming = java.util.concurrent.LinkedBlockingQueue<Socket>()
+        @Volatile private var serverStarted = false
+
+        /** Escucha en el puerto 5005 del radio las conexiones que inicia el celular (red de CarPlay). */
+        private fun startServer() {
+            if (serverStarted) return
+            serverStarted = true
+            thread(name = "link-server", isDaemon = true) {
+                while (true) {
+                    try {
+                        java.net.ServerSocket().use { ss ->
+                            ss.reuseAddress = true
+                            ss.bind(InetSocketAddress(PORT))
+                            while (true) {
+                                val s = ss.accept()
+                                // solo se guarda la más reciente: las viejas se cierran
+                                while (true) { val old = incoming.poll() ?: break; runCatching { old.close() } }
+                                incoming.offer(s)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        Thread.sleep(2000)
+                    }
+                }
+            }
+        }
         /** Igual que en Hilux Link (LinkService.BT_UUID). */
         val BT_UUID: java.util.UUID = java.util.UUID.fromString("5a6c1e2b-8f3d-4c71-9b0e-48494c555831")
     }

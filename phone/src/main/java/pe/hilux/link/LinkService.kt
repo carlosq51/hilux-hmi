@@ -100,6 +100,7 @@ class LinkService : Service(), SensorEventListener {
         media = MediaSessions(this).also { it.start() }
         thread(name = "link-accept") { acceptLoop() }
         thread(name = "link-bt") { btAcceptLoop() }
+        thread(name = "link-out") { outLoop() }
         thread(name = "link-send") { sendLoop() }
         publish()
         return START_STICKY
@@ -184,6 +185,36 @@ class LinkService : Service(), SensorEventListener {
                 }
             } catch (_: Exception) {
                 if (running) Thread.sleep(2000)
+            }
+        }
+    }
+
+    /**
+     * CarPlay / Android Auto inalámbrico: el celular está conectado al WiFi del radio, así que el radio es la
+     * puerta de enlace de esa red. Si no hay ningún radio conectado, se le llama a él (puerto 5005).
+     */
+    private fun outLoop() {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        while (running) {
+            try { Thread.sleep(3000) } catch (_: InterruptedException) { return }
+            if (clients.isNotEmpty()) continue
+            @Suppress("DEPRECATION")
+            val nets = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
+            for (n in nets) {
+                val caps = cm.getNetworkCapabilities(n) ?: continue
+                if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) continue
+                val gw = cm.getLinkProperties(n)?.routes
+                    ?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway ?: continue
+                val socket = runCatching { n.socketFactory.createSocket() }.getOrNull() ?: continue
+                try {
+                    socket.connect(InetSocketAddress(gw, PORT), 2000)
+                    socket.tcpNoDelay = true
+                    socket.keepAlive = true
+                    addClient(Client(socket.getInputStream(), socket.getOutputStream()) { socket.close() })
+                    break
+                } catch (_: Exception) {
+                    runCatching { socket.close() }
+                }
             }
         }
     }
