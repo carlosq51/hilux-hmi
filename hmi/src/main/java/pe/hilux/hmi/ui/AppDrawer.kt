@@ -28,6 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +71,7 @@ fun AppDrawer(onClose: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Hmi.Background.copy(alpha = 0.97f)).padding(24.dp)) {
+    Column(Modifier.fillMaxSize().background(Hmi.Background).padding(24.dp)) {   // opaco: antes se transparentaba el inicio
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("APLICACIONES", color = Hmi.TextDim, fontSize = 14.sp, letterSpacing = 4.sp)
             Text("✕", color = Hmi.Text, fontSize = 28.sp,
@@ -83,9 +86,12 @@ fun AppDrawer(onClose: () -> Unit) {
                         .padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Image(app.icon, contentDescription = app.label, Modifier.size(56.dp))
+                    // todos los íconos sobre el mismo círculo, así se ven parejos aunque cada app traiga su forma
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), contentAlignment = Alignment.Center) {
+                        Image(app.icon, contentDescription = app.label, Modifier.size(44.dp))
+                    }
                     Spacer(Modifier.height(6.dp))
-                    Text(app.label, color = Hmi.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(app.label, color = Hmi.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

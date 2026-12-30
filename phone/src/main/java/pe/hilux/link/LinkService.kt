@@ -195,14 +195,19 @@ class LinkService : Service(), SensorEventListener {
      */
     private fun outLoop() {
         val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        var wait = 3000L
         while (running) {
-            try { Thread.sleep(3000) } catch (_: InterruptedException) { return }
-            if (clients.isNotEmpty()) continue
+            try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
+            if (clients.isNotEmpty()) { wait = 3000L; continue }
+            // si no aparece el radio, se espera cada vez más (hasta 15 s) para no gastar batería
+            wait = (wait * 2).coerceAtMost(15_000L)
             @Suppress("DEPRECATION")
             val nets = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
             for (n in nets) {
                 val caps = cm.getNetworkCapabilities(n) ?: continue
                 if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) continue
+                // una red con internet (la de la casa, la del trabajo) no es la del radio: la de CarPlay no tiene internet
+                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) continue
                 val gw = cm.getLinkProperties(n)?.routes
                     ?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway ?: continue
                 val socket = runCatching { n.socketFactory.createSocket() }.getOrNull() ?: continue
@@ -211,6 +216,7 @@ class LinkService : Service(), SensorEventListener {
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
                     addClient(Client(socket.getInputStream(), socket.getOutputStream()) { socket.close() })
+                    wait = 3000L
                     break
                 } catch (_: Exception) {
                     runCatching { socket.close() }

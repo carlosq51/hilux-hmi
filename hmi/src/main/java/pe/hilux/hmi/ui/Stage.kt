@@ -27,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -153,16 +155,20 @@ fun VehicleStage(
             }
 
             // Haces de los faros sobre el piso (debajo del 3D: la camioneta los tapa donde corresponde)
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
                 clock()
                 val s = scene ?: return@Canvas
                 val level = s.beamLevel.coerceIn(0f, 1.5f)
                 if (level < 0.02f) return@Canvas
                 val p = s.lampScreen
+                // Solo en el centro: antes los haces cruzaban por debajo del panel TODOTERRENO (paneles de 270 dp + márgenes)
+                val side = 300.dp.toPx().coerceAtMost(size.width * 0.3f)
+                clipRect(left = side, right = size.width - side) {
                 for (i in 0..1) {
                     val hx = p[i * 3]; val hy = p[i * 3 + 1]
-                    val lx = p[12 + i * 4]; val ly = p[12 + i * 4 + 1]
-                    val rx = p[12 + i * 4 + 2]; val ry = p[12 + i * 4 + 3]
+                    // haz más corto (70 %): se apaga antes de llegar a los paneles
+                    val lx = hx + (p[12 + i * 4] - hx) * 0.7f; val ly = hy + (p[12 + i * 4 + 1] - hy) * 0.7f
+                    val rx = hx + (p[12 + i * 4 + 2] - hx) * 0.7f; val ry = hy + (p[12 + i * 4 + 3] - hy) * 0.7f
                     val cx = (lx + rx) / 2; val cy = (ly + ry) / 2
                     val beam = androidx.compose.ui.graphics.Path().apply { moveTo(hx, hy); lineTo(lx, ly); lineTo(rx, ry); close() }
                     drawPath(beam, Brush.linearGradient(listOf(Color(0xFFFFF4E0).copy(alpha = 0.20f * level), Color.Transparent),
@@ -173,6 +179,15 @@ fun VehicleStage(
                         drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF0DA).copy(alpha = 0.16f * level), Color.Transparent), pool, r), r, pool)
                     }
                 }
+                }
+                // se desvanecen suave antes de los paneles (sin el corte recto)
+                val fade = 90.dp.toPx()
+                drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - side - fade, endX = size.width - side),
+                    topLeft = Offset(size.width - side - fade, 0f), size = androidx.compose.ui.geometry.Size(fade, size.height),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = side, endX = side + fade),
+                    topLeft = Offset(side, 0f), size = androidx.compose.ui.geometry.Size(fade, size.height),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
             }
 
             // En el emulador con GPU del PC (-gpu host) se fuerza con: adb shell touch /data/local/tmp/hmi_force3d
@@ -253,25 +268,7 @@ fun VehicleStage(
 
         WeatherParticles(ambience, flash.value, Modifier.fillMaxSize())
 
-        // Selector de modelo: 2021 | 2026
-        Row(
-            Modifier.align(Alignment.TopCenter).padding(top = 62.dp)      // arriba: abajo va la música
-                .clip(RoundedCornerShape(10.dp)).background(Color(0x66080C12)).padding(3.dp),
-        ) {
-            HiluxScene.MODELS.keys.forEach { year ->
-                val on = year == model
-                Text(
-                    year, color = if (on) Hmi.Text else Hmi.TextDim, fontSize = 11.sp, letterSpacing = 1.5.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .background(if (on) Color(0x33FFFFFF) else Color.Transparent)
-                        .clickable(enabled = !on && switchingTo == null) {
-                            prefs.edit().putString("model", year).commit()   // commit: antes de reiniciar
-                            switchingTo = year
-                        }
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-        }
+        // El modelo (2021 | 2026) se elige en Ajustes: se cambia una sola vez y así no ocupa la pantalla principal.
 
         // Aviso mientras se reinicia
         switchingTo?.let { year ->

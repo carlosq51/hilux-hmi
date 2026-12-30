@@ -63,7 +63,7 @@ fun GlassPanel(modifier: Modifier = Modifier, content: @Composable BoxScope.() -
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
-    Text(text, color = Hmi.TextDim, fontSize = 11.sp, letterSpacing = 3.sp, modifier = modifier)
+    Text(text, color = Hmi.TextDim, fontSize = 13.sp, letterSpacing = 2.5.sp, modifier = modifier)
 
 /** Etiqueta con el origen del dato: GPS / CELULAR / OBD / SIM / SIN SEÑAL. */
 @Composable
@@ -72,11 +72,11 @@ fun OriginChip(origin: DataOrigin) {
         DataOrigin.GPS -> "GPS" to Hmi.Ok
         DataOrigin.PHONE -> "CELULAR" to Hmi.Ok
         DataOrigin.OBD -> "OBD" to Hmi.Ok
-        DataOrigin.SIM -> "SIM" to Hmi.Warn
+        DataOrigin.SIM -> "SIN OBD" to Hmi.TextFaint   // sin OBD no se muestran datos inventados
         DataOrigin.NONE -> "SIN SEÑAL" to Hmi.TextFaint
     }
     Text(
-        text, color = color, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Medium,
+        text, color = color, fontSize = 12.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.12f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )

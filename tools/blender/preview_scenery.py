@@ -64,7 +64,7 @@ sc.render.filepath = tmp; sc.render.image_settings.file_format = "PNG"; sc.rende
 bpy.ops.render.render(write_still=True)
 
 # fondo con el mismo encaje que la app
-bg = bpy.data.images.load(os.path.join(SDIR, NAME + ".jpg"))
+bg = bpy.data.images.load(os.path.join(SDIR, NAME + ".webp"))
 bw, bh = bg.size
 b = np.empty(bw * bh * 4, np.float32); bg.pixels.foreach_get(b); b = b.reshape(bh, bw, 4)[::-1]
 F = (RH / 2) / math.tan(math.atan(12 / FOCAL))

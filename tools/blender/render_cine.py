@@ -74,7 +74,7 @@ def R(deg, axis):
 # ---------------- Escena ----------------
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, "hmi", "src", "main", "assets", "models", "hilux_2026.glb"))
+bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, "tools", "models", "hilux_2026.glb"))
 for o in list(scene.objects):
     if o.type in ("CAMERA", "LIGHT"):
         bpy.data.objects.remove(o)

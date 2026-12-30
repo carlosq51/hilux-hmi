@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +40,7 @@ import pe.hilux.hmi.ui.theme.Hmi
 
 /** Ajustes del HMI: calidad gráfica (como en los videojuegos), sonidos y acceso a los ajustes de Android. */
 @Composable
-fun SettingsScreen(onClose: () -> Unit) {
+fun SettingsScreen(onClose: () -> Unit, onOpenDiagnostics: () -> Unit = {}) {
     val context = LocalContext.current
     BackHandler(onBack = onClose)
     val current3d = remember { GraphicsQuality.load3d(context) }
@@ -53,8 +54,26 @@ fun SettingsScreen(onClose: () -> Unit) {
             Text("✕", color = Hmi.Text, fontSize = 28.sp,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClose).padding(8.dp))
         }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
         QualityRow("CALIDAD DEL 3D (CAMIONETA)", current3d, recommended, GraphicsQuality.details3d, restarting == null) { q ->
-            GraphicsQuality.save3d(context, q); restarting = "3D ${q.label}"; context.restartCurrentScreen()
+            val needsDownload = q == Quality.ALTA && pe.hilux.hmi.scene.HiluxScene.MODELS.values.any { GraphicsQuality.fullModelFile(context, it) == null }
+            if (!needsDownload) { GraphicsQuality.save3d(context, q); restarting = "3D ${q.label}"; context.restartCurrentScreen() }
+            else {
+                // el modelo completo se descarga una sola vez (~18 MB); mientras, se avisa el avance
+                restarting = "modelo completo: descargando…"
+                scope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        GraphicsQuality.downloadFullModels(context) { f ->
+                            scope.launch { restarting = "modelo completo: descargando ${(f * 100).toInt()} %" }
+                        }
+                    }
+                    if (ok) { GraphicsQuality.save3d(context, q); restarting = "3D ${q.label}"; context.restartCurrentScreen() }
+                    else {
+                        restarting = null
+                        android.widget.Toast.makeText(context, "No se pudo descargar el modelo completo. Revisa el internet.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         }
         QualityRow("CALIDAD DEL FONDO (PAISAJE)", currentBg, recommended, GraphicsQuality.detailsBg, restarting == null) { q ->
             GraphicsQuality.saveBackground(context, q); restarting = "fondo ${q.label}"; context.restartCurrentScreen()
@@ -64,6 +83,22 @@ fun SettingsScreen(onClose: () -> Unit) {
                 "Modo cine (Hilux 2026): las animaciones se ven en video de cine y el 3D se usa solo al girarla con el dedo.",
             color = Hmi.TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp),
         )
+
+        // Modelo de la camioneta (antes estaba en la pantalla principal)
+        Text("MODELO", color = Hmi.TextDim, fontSize = 13.sp, letterSpacing = 2.5.sp, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val prefs = remember { context.getSharedPreferences("hmi", android.content.Context.MODE_PRIVATE) }
+            val model = remember { prefs.getString("model", null)?.takeIf { it in pe.hilux.hmi.scene.HiluxScene.MODELS } ?: "2021" }
+            pe.hilux.hmi.scene.HiluxScene.MODELS.keys.forEach { year ->
+                SettingButton(if (year == model) "Hilux $year ✓" else "Hilux $year") {
+                    if (year != model) {
+                        prefs.edit().putString("model", year).commit()   // commit: antes de reiniciar
+                        restarting = "Hilux $year"
+                        context.restartCurrentScreen()
+                    }
+                }
+            }
+        }
 
         Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             var sound by remember { mutableStateOf(IntroSound.isEnabled(context)) }
@@ -82,6 +117,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             SettingButton("Música del radio: permitir") {
                 runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
+            SettingButton("Diagnóstico", onClick = onOpenDiagnostics)
             SettingButton("Ajustes de Android") {
                 runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
@@ -89,7 +125,7 @@ fun SettingsScreen(onClose: () -> Unit) {
     }
     restarting?.let {
         Box(Modifier.fillMaxSize().background(Color(0xCC05080C)), contentAlignment = Alignment.Center) {
-            Text("Cambiando a $it…", color = Hmi.Text, fontSize = 16.sp, letterSpacing = 2.sp)
+            Text(if (it.startsWith("modelo")) it.replaceFirstChar { c -> c.uppercase() } else "Cambiando a $it…", color = Hmi.Text, fontSize = 16.sp, letterSpacing = 2.sp)
         }
     }
 }

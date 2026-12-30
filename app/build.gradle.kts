@@ -23,6 +23,11 @@ android {
         versionCode = providers.gradleProperty("hmi.versionCode").get().toInt()
         versionName = providers.gradleProperty("hmi.versionName").get()
         buildConfigField("String", "UPDATE_REPO", "\"${providers.gradleProperty("hmi.updateRepo").get()}\"")
+        // Solo ARM (el radio y los celulares). Para el emulador del PC: ./gradlew ... -Pemulator (agrega x86).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("emulator")) abiFilters += listOf("x86", "x86_64")
+        }
     }
 
     signingConfigs {

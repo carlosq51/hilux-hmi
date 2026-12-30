@@ -177,7 +177,9 @@ class FactoryTuner(context: Context, private val stations: Stations, private val
     private val imotor: ImotorRadio? by lazy { if (radio.installed) ImotorRadio.get(ctx) else null }
 
     private val polled = flow {
-        while (true) { emit(radio.session()); imotor?.poll(); delay(1200) }
+        // El sintonizador avisa sus cambios (listener); la lectura directa queda de respaldo cada ~6 s.
+        var n = 0
+        while (true) { emit(radio.session()); if (n++ % 5 == 0) imotor?.poll(); delay(1200) }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     private val liveFlow = flow { imotor?.live?.let { emitAll(it) } ?: emit(ImotorRadio.Live()) }.flowOn(Dispatchers.Default)

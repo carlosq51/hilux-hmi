@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +70,7 @@ import pe.hilux.hmi.ui.theme.Hmi
  * botón del asistente de Google. Funciona con la música del radio o con la del celular (Spotify en Android Auto),
  * que llega por Hilux Link.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MediaBar(
     now: NowPlaying?,
@@ -88,49 +90,56 @@ fun MediaBar(
     // tinte del botón de pausa: el color de la carátula, aclarado (como Android Auto)
     val tint = remember(now?.art) { now?.art?.let { averageColor(it) } ?: Color(0xFF9EC9E8) }
 
-    GlassPanel(modifier.height(150.dp)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            // canción y artista a la izquierda, carátula a la derecha (tocar abre el reproductor)
-            Row(Modifier.fillMaxWidth().weight(1f).clickable(onClick = onOpenPlayer), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(now?.title ?: "Sin música", color = Hmi.Text, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        now?.artist?.takeIf { it.isNotBlank() } ?: hint ?: "Toca para abrir la música",
-                        color = Hmi.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Box(Modifier.size(60.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
-                    Crossfade(now?.art, label = "art") { art ->
-                        if (art != null) Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else Icon(Icons.Rounded.MusicNote, null, tint = Hmi.TextDim, modifier = Modifier.size(28.dp))
+    // Mismo formato que la tarjeta de radio: carátula · canción / artista · álbum · controles; abajo el avance.
+    // Los textos que no caben se desplazan solos (antes se cortaban con "…" y la carátula quedaba recortada).
+    GlassPanel(modifier.height(128.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(onClick = onOpenPlayer), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
+                        Crossfade(now?.art, label = "art") { art ->
+                            if (art != null) Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else Icon(Icons.Rounded.MusicNote, null, tint = Hmi.TextDim, modifier = Modifier.size(26.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(now?.title ?: "Sin música", color = Hmi.Text, fontSize = 20.sp, maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 2500))
+                        val sub = now?.let { listOf(it.artist, it.album).filter { t -> t.isNotBlank() }.distinct().joinToString(" · ") }
+                            ?.takeIf { it.isNotBlank() } ?: hint ?: "Toca para abrir la música"
+                        Text(sub, color = Hmi.TextDim, fontSize = 14.sp, maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 2500))
                     }
                 }
-            }
-            // tiempo arriba a la derecha y la onda a todo lo ancho
-            if (now != null && now.durationMs > 0) {
-                val pos = now.positionNow(tick)
-                Text("${clock(pos)} / ${clock(now.durationMs)}", color = Hmi.TextDim, fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.End))
-                WavyProgress(pos.toFloat() / now.durationMs, Modifier.fillMaxWidth().height(14.dp))
-            } else Spacer(Modifier.height(14.dp))
-            Spacer(Modifier.height(6.dp))
-            // pausa (píldora teñida), anterior, siguiente; a la derecha el asistente de Google
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (now != null) {
+                    Spacer(Modifier.width(8.dp))
+                    RoundButton(Icons.Rounded.SkipPrevious, 48) { onCommand(now, MediaCommand.PREVIOUS) }
+                    Spacer(Modifier.width(8.dp))
                     Box(
-                        Modifier.width(64.dp).height(38.dp).clip(RoundedCornerShape(19.dp)).background(tint)
+                        Modifier.width(72.dp).height(46.dp).clip(RoundedCornerShape(23.dp)).background(tint)
                             .clickable { onCommand(now, MediaCommand.PLAY_PAUSE) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
-                            tint = Color(0xFF0B1620), modifier = Modifier.size(22.dp))
+                            tint = Color(0xFF0B1620), modifier = Modifier.size(28.dp))
                     }
-                    Spacer(Modifier.width(10.dp))
-                    RoundButton(Icons.Rounded.SkipPrevious, 40) { onCommand(now, MediaCommand.PREVIOUS) }
-                    RoundButton(Icons.Rounded.SkipNext, 40) { onCommand(now, MediaCommand.NEXT) }
+                    Spacer(Modifier.width(8.dp))
+                    RoundButton(Icons.Rounded.SkipNext, 48) { onCommand(now, MediaCommand.NEXT) }
                 }
-                Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(6.dp))
+            // avance (tiempo · onda · duración), el asistente y el selector Radio | Spotify
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (now != null && now.durationMs > 0) {
+                    val pos = now.positionNow(tick)
+                    Text(clock(pos), color = Hmi.TextDim, fontSize = 13.sp)
+                    Spacer(Modifier.width(8.dp))
+                    WavyProgress(pos.toFloat() / now.durationMs, Modifier.weight(1f).height(14.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(clock(now.durationMs), color = Hmi.TextDim, fontSize = 13.sp)
+                } else Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
                 RoundButton(Icons.Rounded.Mic, 40) { context.launchAssistant() }
                 Spacer(Modifier.width(10.dp))
                 trailing()

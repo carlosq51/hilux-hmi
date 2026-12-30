@@ -12,7 +12,7 @@ import java.io.OutputStream
 
 /**
  * Música del celular por el enlace de Hilux Link (misma conexión TCP que la inclinación).
- *  celular → radio: {"t":"media","title":…,"artist":…,"dur":ms,"pos":ms,"age":ms,"playing":true,"pkg":…,"artId":n,"art":"base64"}
+ *  celular → radio: {"t":"media","title":…,"artist":…,"album":…,"dur":ms,"pos":ms,"age":ms,"playing":true,"pkg":…,"artId":n,"art":"base64"}
  *                   {"t":"media","none":true} si no suena nada. La carátula (JPEG chico) viaja solo cuando cambia.
  *  radio → celular: {"cmd":"PLAY_PAUSE" | "NEXT" | "PREVIOUS"}
  */
@@ -41,6 +41,7 @@ object PhoneMedia {
             packageName = json.optString("pkg"),
             art = if (id == artId) art else null,
             fromPhone = true,
+            album = json.optString("album"),
         )
     }
 
@@ -64,7 +65,7 @@ object PhoneMedia {
     fun encode(n: NowPlaying?, withArt: Boolean): String {
         if (n == null) return "{\"t\":\"media\",\"none\":true}\n"
         val j = JSONObject()
-            .put("t", "media").put("title", n.title).put("artist", n.artist)
+            .put("t", "media").put("title", n.title).put("artist", n.artist).put("album", n.album)
             .put("dur", n.durationMs).put("pos", n.positionMs)
             .put("age", SystemClock.elapsedRealtime() - n.positionAt)
             .put("playing", n.playing).put("pkg", n.packageName)

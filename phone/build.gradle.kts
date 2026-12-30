@@ -22,6 +22,11 @@ android {
         versionCode = providers.gradleProperty("hmi.versionCode").get().toInt()
         versionName = providers.gradleProperty("hmi.versionName").get()
         buildConfigField("String", "UPDATE_REPO", "\"${providers.gradleProperty("hmi.updateRepo").get()}\"")
+        // Solo ARM (el radio y los celulares). Para el emulador del PC: ./gradlew ... -Pemulator (agrega x86).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("emulator")) abiFilters += listOf("x86", "x86_64")
+        }
     }
 
     signingConfigs {
@@ -37,9 +42,15 @@ android {
         val signing = signingConfigs.findByName("hilux") ?: signingConfigs.getByName("debug")
         debug { signingConfig = signing }
         release {
-            isMinifyEnabled = false
+            // R8, como la app del radio: el código baja de ~10 MB a unos pocos
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signing
         }
+    }
+    // La vista previa del radio en el celular no necesita los videos del modo cine (5 MB): sin ellos usa el 3D.
+    androidResources {
+        ignoreAssetsPattern = "!<dir>cine"
     }
     lint {
         checkReleaseBuilds = false

@@ -27,10 +27,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Cloud
@@ -59,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -135,17 +133,18 @@ fun HomeScreen(
                 OffroadColumn(state, Modifier.width(270.dp).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))
+            // 6 botones grandes: la música (radio VW o Spotify) se maneja desde su tarjeta y el diagnóstico está en Ajustes
+            val projection = remember { appInfo(context, Apps.androidAuto) }
             Dock(
                 items = listOf(
                     DockEntry("Inicio", Icons.Rounded.Home, active = true) {},
                     DockEntry("Mapa", Icons.Rounded.Map) { context.launchFirst(Apps.navigation) },
-                    DockEntry("Música", Icons.Rounded.MusicNote) { context.launchFirst(Apps.music) },
-                    DockEntry("Android Auto", Icons.Rounded.DirectionsCar) { if (!context.launchFirst(Apps.androidAuto)) onOpenDrawer() },
-                    DockEntry("Radio", Icons.Rounded.Radio) { context.launchFirst(Apps.radio) },
+                    DockEntry(projection?.first ?: "CarPlay", Icons.Rounded.DirectionsCar, image = projection?.second) {
+                        if (!context.launchFirst(Apps.androidAuto)) onOpenDrawer()
+                    },
                     DockEntry("Teléfono", Icons.Rounded.Call) { context.launchFirst(Apps.phone) },
                     DockEntry("Apps", Icons.Rounded.Apps, onClick = onOpenDrawer),
                     DockEntry("Ajustes", Icons.Rounded.Settings, onClick = onOpenSettings),
-                    DockEntry("Diagnóstico", Icons.Rounded.Info, onClick = onOpenDiagnostics),
                 ),
             )
         }
@@ -162,7 +161,7 @@ private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> 
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
             Text("HILUX", color = Hmi.Text, fontSize = 17.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Light)
             Spacer(Modifier.width(8.dp))
-            Text("SRV 4×4", color = Hmi.Accent, fontSize = 11.sp, letterSpacing = 2.sp)
+            Text("SRV 4×4", color = Hmi.Accent, fontSize = 13.sp, letterSpacing = 2.sp)
             Spacer(Modifier.width(20.dp))
             WeatherChip(weather)
             Spacer(Modifier.width(8.dp))
@@ -174,7 +173,7 @@ private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> 
         Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (updateVersion != null) {
                 Text(
-                    "↑ Actualizar a $updateVersion", color = Hmi.AccentCool, fontSize = 12.sp,
+                    "↑ Actualizar a $updateVersion", color = Hmi.AccentCool, fontSize = 14.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Hmi.AccentCool.copy(alpha = 0.12f))
                         .clickable(onClick = onUpdate).padding(horizontal = 10.dp, vertical = 4.dp),
                 )
@@ -184,7 +183,7 @@ private fun TopBar(state: VehicleState, updateVersion: String?, onUpdate: () -> 
             StatusDot("OBD", state.engineOrigin == DataOrigin.OBD)
             Text(
                 SimpleDateFormat("EEE d MMM", Locale("es")).format(now).replaceFirstChar { it.uppercase() },
-                color = Hmi.TextDim, fontSize = 13.sp,
+                color = Hmi.TextDim, fontSize = 14.sp,
             )
         }
     }
@@ -234,7 +233,7 @@ private fun WeatherChip(w: WeatherUi) {
             if (w.hasReport) "Auto · ${kindLabel(w.ambience.kind)}" else "Auto · sin datos"
         } else w.mode.label
         Text(label.uppercase(), color = if (w.mode == WeatherMode.AUTO) Hmi.TextDim else Hmi.AccentCool,
-            fontSize = 10.sp, letterSpacing = 1.5.sp)
+            fontSize = 12.sp, letterSpacing = 1.2.sp)
     }
 }
 
@@ -250,16 +249,16 @@ private fun LandscapeChip(w: WeatherUi) {
     ) {
         Icon(Icons.Rounded.Landscape, contentDescription = null, tint = Hmi.Text, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label.uppercase(), color = if (auto) Hmi.TextDim else Hmi.AccentCool, fontSize = 10.sp, letterSpacing = 1.5.sp)
+        Text(label.uppercase(), color = if (auto) Hmi.TextDim else Hmi.AccentCool, fontSize = 12.sp, letterSpacing = 1.2.sp)
     }
 }
 
 @Composable
 private fun StatusDot(label: String, on: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (on) Hmi.Ok else Hmi.TextFaint))
+        Box(Modifier.size(9.dp).clip(CircleShape).background(if (on) Hmi.Ok else Hmi.TextFaint))
         Spacer(Modifier.width(5.dp))
-        Text(label, color = if (on) Hmi.TextDim else Hmi.TextFaint, fontSize = 11.sp, letterSpacing = 1.sp)
+        Text(label, color = if (on) Hmi.TextDim else Hmi.TextFaint, fontSize = 13.sp, letterSpacing = 1.sp)
     }
 }
 
@@ -285,13 +284,14 @@ private fun DriveColumn(state: VehicleState, modifier: Modifier) {
                     OriginChip(state.engineOrigin)
                 }
                 Spacer(Modifier.height(6.dp))
+                val real = state.engineOrigin == DataOrigin.OBD
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${(state.rpm / 10).roundToInt() * 10}", color = Hmi.Text, fontSize = 30.sp, fontWeight = FontWeight.Light)
+                    Text(if (real) "${(state.rpm / 10).roundToInt() * 10}" else "--", color = Hmi.Text, fontSize = 30.sp, fontWeight = FontWeight.Light)
                     Spacer(Modifier.width(6.dp))
-                    Text("rpm", color = Hmi.TextDim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Text("rpm", color = Hmi.TextDim, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
                 }
                 Spacer(Modifier.height(8.dp))
-                RpmBar(state.rpm)
+                RpmBar(if (real) state.rpm else 0f)
             }
         }
     }
@@ -314,7 +314,7 @@ private fun OffroadColumn(state: VehicleState, modifier: Modifier) {
                     TiltGauge(state.rollDeg, side = false, label = "LATERAL", active = tilt, modifier = Modifier.weight(1f).fillMaxWidth())
                 }
                 if (!tilt) {
-                    Text("Abre Hilux Link en el celular", color = Hmi.TextFaint, fontSize = 11.sp,
+                    Text("Abre Hilux Link en el celular", color = Hmi.TextDim, fontSize = 13.sp,
                         modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
@@ -325,9 +325,11 @@ private fun OffroadColumn(state: VehicleState, modifier: Modifier) {
                     SectionLabel("MOTOR")
                     OriginChip(state.engineOrigin)
                 }
-                FluidBar("COMBUSTIBLE", state.fuelPercent / 100f, "${state.fuelPercent.roundToInt()} %",
+                // sin OBD los valores serían inventados: se muestra "--" y la barra vacía
+                val real = state.engineOrigin == DataOrigin.OBD
+                FluidBar("COMBUSTIBLE", if (real) state.fuelPercent / 100f else 0f, if (real) "${state.fuelPercent.roundToInt()} %" else "--",
                     if (state.fuelPercent < 15) Hmi.Warn else Hmi.Ok)
-                FluidBar("TEMPERATURA", ((state.coolantC - 40f) / 80f), "${state.coolantC.roundToInt()} °C",
+                FluidBar("TEMPERATURA", if (real) (state.coolantC - 40f) / 80f else 0f, if (real) "${state.coolantC.roundToInt()} °C" else "--",
                     if (state.coolantC > 105) Hmi.Accent else Hmi.AccentCool)
             }
         }
@@ -336,7 +338,27 @@ private fun OffroadColumn(state: VehicleState, modifier: Modifier) {
 
 // ---------------- Dock ----------------
 
-private class DockEntry(val label: String, val icon: ImageVector, val active: Boolean = false, val onClick: () -> Unit)
+private class DockEntry(
+    val label: String, val icon: ImageVector, val active: Boolean = false,
+    /** Ícono real de la app que abre (si se encontró); si no, [icon]. */
+    val image: androidx.compose.ui.graphics.ImageBitmap? = null,
+    val onClick: () -> Unit,
+)
+
+/** Nombre e ícono de la primera app instalada de la lista (para mostrar en la barra la app que de verdad se abre). */
+private fun appInfo(context: Context, intents: List<Intent>): Pair<String, androidx.compose.ui.graphics.ImageBitmap>? {
+    val pm = context.packageManager
+    for (i in intents) {
+        val ri = runCatching { pm.resolveActivity(i, 0) }.getOrNull() ?: continue
+        val label = ri.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: continue
+        val icon = runCatching { ri.loadIcon(pm) }.getOrNull() ?: continue
+        val bmp = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, 96, 96)
+        icon.draw(android.graphics.Canvas(bmp))
+        return label.take(14) to bmp.asImageBitmap()
+    }
+    return null
+}
 
 @Composable
 private fun Dock(items: List<DockEntry>) {
@@ -356,9 +378,10 @@ private fun RowScope.DockItem(entry: DockEntry) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(entry.icon, contentDescription = entry.label, tint = if (entry.active) Hmi.AccentCool else Hmi.Text, modifier = Modifier.size(28.dp))
+        if (entry.image != null) androidx.compose.foundation.Image(entry.image, entry.label, Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+        else Icon(entry.icon, contentDescription = entry.label, tint = if (entry.active) Hmi.AccentCool else Hmi.Text, modifier = Modifier.size(30.dp))
         Spacer(Modifier.height(4.dp))
-        Text(entry.label, color = if (entry.active) Hmi.AccentCool else Hmi.TextDim, fontSize = 11.sp)
+        Text(entry.label, color = if (entry.active) Hmi.AccentCool else Hmi.TextDim, fontSize = 14.sp)
     }
 }
 
@@ -375,7 +398,6 @@ private object Apps {
     val navigation = listOf(pkg("com.waze"), cmp("com.imotor.navigation", "com.imotor.navigation.MainActivity"))
     val music = listOf(cmp("com.imotor.music", "com.imotor.music.ui.MainActivity"))
     val androidAuto = listOf(cmp("com.imotor.phoneconnect", "com.imotor.phoneconnect.AndroidAuto"))
-    val radio = listOf(cmp("com.imotor.fmam", "com.imotor.fmam.view.MainActivity"))
     val phone = listOf(pkg("com.imotor.dialer"), Intent(Intent.ACTION_DIAL))
 }
 

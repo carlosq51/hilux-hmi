@@ -1,7 +1,7 @@
 """
 Convierte un panorama HDRI (equirectangular, CC0 de Poly Haven) en los recursos del fondo realista:
 
-  scenery/<name>.jpg        fondo: panorama cilíndrico 360° visto con la cámara de la app (perspectiva vertical)
+  scenery/<name>.webp       fondo: panorama cilíndrico 360° visto con la cámara de la app (perspectiva vertical)
   scenery/<name>_ibl.bin    luz ambiente: cubemap 6x128x128 RGB float16 (sin el sol, normalizado) para reflejos
   scenery/<name>.json       datos: armónicos esféricos (irradiancia), dirección del sol, geometría del fondo
 
@@ -117,10 +117,13 @@ out = bpy.data.images.new(NAME + "_bg", BG_W, BG_H, alpha=False)
 rgba = np.ones((BG_H, BG_W, 4), dtype=np.float32)
 rgba[..., :3] = srgb[::-1]
 out.pixels.foreach_set(rgba.ravel())
-out.file_format = "JPEG"
-out.filepath_raw = os.path.join(OUT, NAME + ".jpg")
-bpy.context.scene.render.image_settings.quality = 86
-out.save(filepath=out.filepath_raw, quality=86) if bpy.app.version >= (4, 0, 0) else out.save()
+# WebP (la app lo lee igual que JPG y pesa ~35 % menos). Ya está en sRGB: se guarda sin transformación de color.
+out.file_format = "WEBP"
+out.filepath_raw = os.path.join(OUT, NAME + ".webp")
+_sc = bpy.context.scene
+_sc.view_settings.view_transform = "Standard"; _sc.view_settings.look = "None"
+_sc.render.image_settings.file_format = "WEBP"; _sc.render.image_settings.quality = 82
+out.save(filepath=out.filepath_raw, quality=82) if bpy.app.version >= (4, 0, 0) else out.save()
 
 # ---- Cubemap de reflejos (sin sol) ----
 env_s = downsample(env, max(1, w // 1024))              # 1024 x 512

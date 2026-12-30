@@ -374,8 +374,10 @@ class HiluxScene(
     // ---------------- Modelo ----------------
 
     private fun loadModel(context: Context) {
-        val file = GraphicsQuality.model(quality, modelAsset).takeIf { f -> runCatching { context.assets.open(f).close() }.isSuccess } ?: modelAsset
-        val bytes = context.assets.open(file).use { it.readBytes() }
+        // ALTA usa el modelo completo si ya se descargó; si no (o en las otras calidades), el liviano que trae la app
+        val bytes = GraphicsQuality.fullModelFile(context, modelAsset)?.takeIf { quality == Quality.ALTA }
+            ?.let { f -> runCatching { f.readBytes() }.getOrNull() }
+            ?: context.assets.open(GraphicsQuality.liteModel(modelAsset)).use { it.readBytes() }
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
         viewer.loadModelGlb(buffer)
         val asset = viewer.asset ?: return

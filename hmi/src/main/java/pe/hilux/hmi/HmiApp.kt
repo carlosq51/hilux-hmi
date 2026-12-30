@@ -166,7 +166,7 @@ fun HmiApp(
 
         if (showRadio) pe.hilux.hmi.ui.RadioScreen(onClose = { showRadio = false })
         if (showDiag) DiagnosticsScreen(updater, appVersion, onClose = { showDiag = false })
-        if (showSettings) pe.hilux.hmi.ui.SettingsScreen(onClose = { showSettings = false })
+        if (showSettings) pe.hilux.hmi.ui.SettingsScreen(onClose = { showSettings = false }, onOpenDiagnostics = { showSettings = false; showDiag = true })
 
         AnimatedVisibility(
             visible = showDrawer,

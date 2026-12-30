@@ -18,7 +18,7 @@ object GraphicsQuality {
     private const val PREF_CINE = "cine"
 
     val details3d = mapOf(
-        Quality.ALTA to "Modelo completo con sombras y suavizado. Para celulares potentes.",
+        Quality.ALTA to "Modelo completo con sombras y suavizado (se descarga una vez, 18 MB). Para equipos potentes.",
         Quality.MEDIA to "Modelo liviano (65 mil triángulos), sin sombras 3D, 75 % de resolución, 30 fps.",
         Quality.BAJA to "Modelo liviano, 60 % de resolución, 20 fps.",
         Quality.APAGADO to "Sin camioneta 3D: solo el paisaje. Lo que menos gasta.",
@@ -45,8 +45,49 @@ object GraphicsQuality {
     fun saveCine(context: Context, on: Boolean) =
         context.getSharedPreferences("hmi", Context.MODE_PRIVATE).edit().putBoolean(PREF_CINE, on).commit()
 
-    /** Modelo a usar con esta calidad 3D (versión liviana salvo en ALTA). */
-    fun model(q: Quality, asset: String) = if (q == Quality.ALTA) asset else asset.replace(".glb", "_lite.glb")
+    /** Modelo liviano (viene en la app). */
+    fun liteModel(asset: String) = asset.replace(".glb", "_lite.glb")
+
+    /**
+     * Modelo completo (solo ALTA): ya no viene dentro de la app (pesaba 18 MB y el radio usa el liviano), se descarga
+     * una vez del release "models-1" del repositorio al elegir ALTA. null = todavía no descargado.
+     */
+    fun fullModelFile(context: Context, asset: String): java.io.File? =
+        java.io.File(context.filesDir, asset).takeIf { it.isFile && it.length() > 100_000 }
+
+    private const val MODELS_URL = "https://github.com/carlosq51/hilux-hmi/releases/download/models-1/"
+
+    /** Descarga los modelos completos que falten. [progress] 0..1. true si quedaron todos. */
+    fun downloadFullModels(context: Context, progress: (Float) -> Unit): Boolean {
+        val assets = pe.hilux.hmi.scene.HiluxScene.MODELS.values.toList()
+        assets.forEachIndexed { i, asset ->
+            if (fullModelFile(context, asset) != null) return@forEachIndexed
+            val dest = java.io.File(context.filesDir, asset).apply { parentFile?.mkdirs() }
+            val tmp = java.io.File(dest.path + ".part")
+            val ok = runCatching {
+                val c = java.net.URL(MODELS_URL + dest.name).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 15_000; c.readTimeout = 30_000; c.instanceFollowRedirects = true
+                val total = c.contentLengthLong.coerceAtLeast(1)
+                c.inputStream.use { input ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024); var done = 0L
+                        while (true) {
+                            val n = input.read(buf); if (n < 0) break
+                            out.write(buf, 0, n); done += n
+                            progress((i + done.toFloat() / total) / assets.size)
+                        }
+                    }
+                }
+                // un GLB empieza con "glTF": si llegó otra cosa (página de error), no se usa
+                val magic = tmp.inputStream().use { ByteArray(4).also { b -> it.read(b) } }
+                check(String(magic) == "glTF") { "no es un GLB" }
+                tmp.renameTo(dest)
+            }.getOrDefault(false)
+            if (!ok) { tmp.delete(); return false }
+        }
+        progress(1f)
+        return true
+    }
 
     /** Equipos con poca memoria (como el radio, 2 GB): MEDIA. Celulares: ALTA. */
     fun default(context: Context): Quality {

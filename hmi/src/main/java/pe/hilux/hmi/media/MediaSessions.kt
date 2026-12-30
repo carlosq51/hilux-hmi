@@ -30,6 +30,7 @@ data class NowPlaying(
     val packageName: String,
     val art: Bitmap? = null,
     val fromPhone: Boolean = false,
+    val album: String = "",
 ) {
     fun positionNow(now: Long = SystemClock.elapsedRealtime()) =
         (if (playing) positionMs + (now - positionAt) else positionMs).coerceIn(0, durationMs.coerceAtLeast(0))
@@ -131,6 +132,7 @@ class MediaSessions(private val context: Context) {
             playing = st?.state == PlaybackState.STATE_PLAYING,
             packageName = ctl.packageName,
             art = art,
+            album = md.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "",
         )
     }
 

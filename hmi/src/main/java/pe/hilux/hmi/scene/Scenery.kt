@@ -17,7 +17,7 @@ class Scenery(
     /** Irradiancia/π en 3 bandas (27 valores, base de Filament). */
     val sh: FloatArray,
 ) {
-    val image get() = "scenery/$name.jpg"
+    val image get() = "scenery/$name.webp"   // WebP: ~35 % menos que JPG con los mismos colores
     val ibl get() = "scenery/${name}_ibl.bin"
 
     companion object {

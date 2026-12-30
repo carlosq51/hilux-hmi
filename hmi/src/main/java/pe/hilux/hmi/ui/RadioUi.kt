@@ -45,6 +45,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -112,20 +114,25 @@ private val tilePalette = listOf(
 private fun tileColor(index: Int?, band: Band, khz: Int) =
     tilePalette[Math.floorMod(index ?: (khz / band.stepKhz), tilePalette.size)]
 
-/** "Radio Moda" → RM, "RPP" → RPP, "Studio 92" → S92, "Oxígeno" → OX; sin nombre, la frecuencia. */
-private fun initials(name: String?, band: Band, khz: Int): String {
-    val words = name?.split(' ')?.filter { it.isNotBlank() } ?: return band.format(khz)
-    if (words.size == 1) {
-        val w = words[0]
-        return if (w.length <= 4 && w == w.uppercase()) w else w.take(2).uppercase()
+/** Desvanece el borde derecho del contenido (listas que se deslizan). */
+fun Modifier.fadeEnd(width: Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val w = width.toPx()
+        drawRect(
+            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
     }
-    return words.take(2).joinToString("") { if (it.all(Char::isDigit)) it else it.take(1) }.uppercase()
-}
 
-/** Cuadro de color con las iniciales de la emisora (como los logos de las radios de VW). */
+/**
+ * Cuadro con el color propio de cada emisora y la banda (FM/AM), como los logos de las radios de VW. La frecuencia
+ * ya se ve grande al lado; antes aquí iban dos iniciales ("RA") que no se entendían.
+ */
 @Composable
 fun StationTile(band: Band, khz: Int, name: String?, size: Dp, modifier: Modifier = Modifier) {
-    val text = initials(name, band, khz)
+    val text = band.name
     val ctx = LocalContext.current
     val color = remember(band, khz) { tileColor(Radio.stations(ctx).colorIndex(band, khz), band, khz) }
     Box(
@@ -133,7 +140,7 @@ fun StationTile(band: Band, khz: Int, name: String?, size: Dp, modifier: Modifie
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = Color(0xFF0B0F14), fontWeight = FontWeight.Bold,
-            fontSize = (size.value * if (text.length > 2) 0.24f else 0.34f).sp, maxLines = 1)
+            fontSize = (size.value * 0.36f).sp, maxLines = 1, letterSpacing = 0.5.sp)
     }
 }
 
@@ -212,7 +219,9 @@ fun RadioBar(onOpen: () -> Unit, modifier: Modifier = Modifier, trailing: @Compo
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // las que no caben se desvanecen en el borde (antes la última quedaba cortada) y se deslizan con el dedo
+                LazyRow(Modifier.weight(1f).fadeEnd(56.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 24.dp)) {
                     items(favs, key = { it.key }) { f ->
                         val on = f.band == s.band && f.khz == s.khz
                         Text(
