@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -30,8 +31,7 @@ import pe.hilux.hmi.media.MediaListener
  *  - su sesión multimedia (si el HMI tiene "acceso a notificaciones"): estado y botones;
  *  - si no, su receptor de botones multimedia, que está exportado
  *    (com.imotor.radiosupport.radio.receiver.MediaButtonIntentReceiver).
- * Buscar emisora y pausa funcionan así. Sintonizar una frecuencia exacta necesita su servicio interno
- * (com.imotor.radiosupport.radio.RadioService), que se descifrará con ADB.
+ * La frecuencia exacta y la sintonía van por la API de radio del sistema ([ImotorRadio]).
  */
 class FactoryRadio(context: Context) {
     private val ctx = context.applicationContext
@@ -121,6 +121,8 @@ class FactoryRadio(context: Context) {
             }.onFailure { appendLine("  ajustes $label: no se pueden leer (${it.javaClass.simpleName})") }
         }
         appendLine()
+        if (installed) runCatching { ImotorRadio.get(ctx) }
+        append(ImotorRadio.describe(ctx))
     }
 
     companion object {
@@ -146,21 +148,44 @@ internal fun parseFrequency(vararg texts: String?): Pair<Band, Int>? {
 }
 
 /**
- * Sintonizador que maneja la radio de fábrica: buscar y pausa van a ella; lo que ella informe (nombre,
- * frecuencia) se muestra. Si la radio no da la frecuencia, se marca como desconocida en vez de inventarla.
+ * Sintonizador que maneja la radio de fábrica. Si el sistema ofrece su API de radio ([ImotorRadio]) se usa para
+ * leer la frecuencia exacta y el RDS, sintonizar cualquier frecuencia, buscar y dar pasos finos; la app de fábrica
+ * sigue siendo la que reproduce el audio (pausa/play van a ella). Sin esa API se usa solo su sesión multimedia.
  * Sin radio de fábrica (emulador, otro equipo) se comporta como [DemoTuner].
  */
 class FactoryTuner(context: Context, private val stations: Stations, private val demo: DemoTuner) : Tuner {
     private val ctx = context.applicationContext
     private val radio = FactoryRadio(ctx)
+    private val prefs = ctx.getSharedPreferences("radio", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val imotor: ImotorRadio? by lazy { if (radio.installed) ImotorRadio.get(ctx) else null }
 
     private val polled = flow {
-        while (true) { emit(radio.session()); delay(1200) }
+        while (true) { emit(radio.session()); imotor?.poll(); delay(1200) }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
-    override val state: StateFlow<TunerState> = combine(demo.state, polled) { d, s ->
+    private val liveFlow = flow { imotor?.live?.let { emitAll(it) } ?: emit(ImotorRadio.Live()) }.flowOn(Dispatchers.Default)
+
+    override val state: StateFlow<TunerState> = combine(demo.state, polled, liveFlow) { d, s, live ->
         if (!radio.installed) return@combine d
+        val playing = s?.playing
+        // 1) Lo que dice el sintonizador del sistema
+        val liveKhz = if (live.updated > 0) ImotorRadio.toKhz(live.band, live.rawFreq) else null
+        if (liveKhz != null) {
+            val band = if (ImotorRadio.isAm(live.band)) Band.AM else Band.FM
+            if (band == Band.FM) ImotorRadio.fmScale(live.rawFreq)?.let { if (prefs.getInt("fm_scale", 0) != it) prefs.edit().putInt("fm_scale", it).apply() }
+            prefs.edit().putString("band", band.name).putInt("khz_${band.name}", liveKhz).apply()
+            return@combine TunerState(
+                band = band, khz = liveKhz,
+                name = live.ps ?: stations.find(band, liveKhz)?.name,
+                rds = live.rt,
+                stereo = live.stereo,
+                muted = playing == false,
+                linked = true,
+                exact = true,
+            )
+        }
+        // 2) Solo la sesión multimedia de la radio de fábrica
         val parsed = parseFrequency(s?.title, s?.subtitle)
         val band = parsed?.first ?: d.band
         val khz = parsed?.second ?: d.khz
@@ -170,19 +195,61 @@ class FactoryTuner(context: Context, private val stations: Stations, private val
             name = (if (titleIsName) s?.title else null) ?: parsed?.let { stations.find(it.first, it.second)?.name },
             rds = s?.subtitle?.takeIf { parseFrequency(it) == null },
             stereo = false,
-            muted = s?.playing == false,
+            muted = playing == false,
             linked = true,
             exact = parsed != null,
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000), demo.state.value)
 
-    override fun seek(up: Boolean) { if (radio.installed) { if (up) radio.next() else radio.previous() } else demo.seek(up) }
+    override fun seek(up: Boolean) {
+        val im = imotor
+        when {
+            !radio.installed -> demo.seek(up)
+            im != null -> im.seek(up)
+            up -> radio.next()
+            else -> radio.previous()
+        }
+    }
+
     override fun toggleMute() { if (radio.installed) radio.playPause() else demo.toggleMute() }
 
-    // Frecuencia exacta: todavía no (necesita el servicio interno de la radio). Se avisa en vez de fingir.
-    override fun tune(band: Band, khz: Int) { if (radio.installed) notYet() else demo.tune(band, khz) }
-    override fun step(up: Boolean) { if (radio.installed) notYet() else demo.step(up) }
-    override fun setBand(band: Band) { if (radio.installed) notYet() else demo.setBand(band) }
+    override fun step(up: Boolean) {
+        val im = imotor
+        when {
+            !radio.installed -> demo.step(up)
+            im != null -> im.fineTune(up)
+            else -> notYet()
+        }
+    }
 
-    private fun notYet() = Toast.makeText(ctx, "Sintonizar una frecuencia exacta llega con el enlace completo. Usa ⏮ ⏭ para buscar.", Toast.LENGTH_SHORT).show()
+    override fun tune(band: Band, khz: Int) {
+        if (!radio.installed) { demo.tune(band, khz); return }
+        val im = imotor ?: run { notYet(); return }
+        val k = band.clamp(khz)
+        val cur = im.live.value.band
+        val raw: Int
+        val imBand: Int
+        if (band == Band.FM) {
+            // misma unidad que usa el sintonizador; si aún no se vio una frecuencia FM, no se adivina
+            val scale = im.live.value.rawFreq.takeIf { ImotorRadio.isFm(cur) }?.let { ImotorRadio.fmScale(it) }
+                ?: prefs.getInt("fm_scale", 0).takeIf { it > 0 }
+                ?: run { toast("Pon una emisora FM una vez en la radio para enlazar la sintonía."); return }
+            raw = k / scale
+            imBand = if (ImotorRadio.isFm(cur)) cur else ImotorRadio.BAND_FM1
+        } else {
+            raw = k
+            imBand = if (ImotorRadio.isAm(cur)) cur else ImotorRadio.BAND_MW1
+        }
+        im.play(imBand, raw)
+    }
+
+    override fun setBand(band: Band) {
+        if (!radio.installed) { demo.setBand(band); return }
+        if (imotor == null) { notYet(); return }
+        if (band == state.value.band && state.value.exact) return
+        tune(band, prefs.getInt("khz_${band.name}", if (band == Band.FM) 97_300 else 1_160))
+    }
+
+    private fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    private fun notYet() = toast("Este equipo no permite sintonizar una frecuencia exacta desde el HMI. Usa ⏮ ⏭ para buscar.")
 }
